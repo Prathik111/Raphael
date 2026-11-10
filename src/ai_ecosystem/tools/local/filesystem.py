@@ -45,7 +45,11 @@ def _read(arguments: dict, root: Path) -> ToolResult:
         raise ToolExecutionError("filesystem.read", f"cannot stat {raw!r}") from exc
     if size > MAX_READ_BYTES:
         raise ToolExecutionError("filesystem.read", f"file too large ({size} bytes)")
-    data = target.read_bytes()
+    from ai_ecosystem.security.file_snapshot import read_snapshot
+    try:
+        data = read_snapshot(str(root), raw, MAX_READ_BYTES)
+    except (OSError, ValueError):
+        raise ToolExecutionError("filesystem.read", "could not establish a bounded confined file snapshot") from None
     if len(data) > MAX_READ_BYTES:
         raise ToolExecutionError("filesystem.read", f"file too large ({len(data)} bytes)")
     try:
@@ -81,8 +85,9 @@ def filesystem_tools(root: str | Path) -> list[tuple[Tool, ToolHandler]]:
         (
             Tool(
                 name="filesystem.read",
+                observation_only=True,
                 description="Read a UTF-8 text file under the allowed root.",
-                input_schema={"required": ["path"], "properties": {"path": "string"}},
+                input_schema={"additionalProperties": False, "required": ["path"], "properties": {"path": "string"}},
                 risk_level=RiskLevel.LOW,
                 capabilities=["read-only"],
             ),
@@ -91,8 +96,9 @@ def filesystem_tools(root: str | Path) -> list[tuple[Tool, ToolHandler]]:
         (
             Tool(
                 name="filesystem.list",
+                observation_only=True,
                 description="List directory entries under the allowed root.",
-                input_schema={"required": [], "properties": {"path": "string"}},
+                input_schema={"additionalProperties": False, "required": [], "properties": {"path": "string"}},
                 risk_level=RiskLevel.LOW,
                 capabilities=["read-only"],
             ),
@@ -101,8 +107,9 @@ def filesystem_tools(root: str | Path) -> list[tuple[Tool, ToolHandler]]:
         (
             Tool(
                 name="filesystem.exists",
+                observation_only=True,
                 description="Check whether a path exists under the allowed root.",
-                input_schema={"required": ["path"], "properties": {"path": "string"}},
+                input_schema={"additionalProperties": False, "required": ["path"], "properties": {"path": "string"}},
                 risk_level=RiskLevel.LOW,
                 capabilities=["read-only"],
             ),

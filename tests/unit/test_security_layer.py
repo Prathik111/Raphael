@@ -171,4 +171,8 @@ def test_git_cwd_jailed_to_root(tmp_path):
     outside = str(tmp_path.parent)
     escaped = runner.run(reg.build_call("t", "git.status", {"cwd": outside}))
     assert escaped.success is False
-    assert "escapes" in escaped.error
+    assert "filesystem isolation" in escaped.error
+    from ai_ecosystem.tools.local.git_tools import _resolve_cwd
+    from ai_ecosystem.core.errors.exceptions import ToolExecutionError
+    with pytest.raises(ToolExecutionError, match="escapes"):
+        _resolve_cwd(outside, tmp_path, "git.status")

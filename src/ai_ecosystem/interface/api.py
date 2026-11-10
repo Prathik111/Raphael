@@ -50,6 +50,12 @@ class RuntimeAPI:
         ollama_checker: Callable[[str], dict[str, Any]] | None = None,
         mcp: Any = None,
         subagents: Any = None,
+        conversations: Any = None,
+        context_guard: Callable[[str], bool] | None = None,
+        feedback: Any = None,
+        checkpoints: Any = None,
+        memory_layers: Any = None,
+        obsidian: Any = None,
     ) -> None:
         self._runtime = runtime
         self._dispatch = dispatch
@@ -64,6 +70,37 @@ class RuntimeAPI:
         self._ollama_checker = ollama_checker
         self._mcp = mcp
         self._subagents = subagents
+        self._conversations = conversations
+        self._context_guard = context_guard
+        self._feedback = feedback
+        self._checkpoints = checkpoints
+        self._memory_layers, self._obsidian = memory_layers, obsidian
+
+    def memory_action(self, action: str, payload: Any = None) -> dict:
+        if self._memory_layers is None:
+            raise ApiError("unsupported", "Memory controls are unavailable")
+        body = payload if isinstance(payload, dict) else {}
+        try:
+            if action == "list":
+                return self._memory_layers.view(body.get("session_id") or None)
+            if action == "settings":
+                return self._memory_layers.configure(body)
+            if action == "clear":
+                self._memory_layers.clear(body["session_id"])
+                return {"cleared": True}
+            if action == "forget":
+                return {"forgotten": self._memory_layers.forget(body["memory_id"])}
+            raise ValueError("Unknown memory action")
+        except (ValueError, TypeError, KeyError):
+            raise ApiError("malformed_request", "Invalid memory settings, memory identity or conversation") from None
+
+    def obsidian_settings(self, payload: Any = None) -> dict:
+        if self._obsidian is None:
+            raise ApiError("unsupported", "Obsidian is unavailable")
+        try:
+            return self._obsidian.settings() if payload is None else self._obsidian.configure(payload)
+        except (ValueError, TypeError, OSError):
+            raise ApiError("malformed_request", "Choose an existing local vault folder; access is read-only and credentials are refused") from None
 
     def mcp_action(self, action: str, payload: Any = None) -> dict:
         """Operator configuration only; there is deliberately no direct tool-call route."""
@@ -95,16 +132,110 @@ class RuntimeAPI:
 
     # -- tasks -----------------------------------------------------------
 
-    def create_task(self, goal: Any) -> dict[str, Any]:
+    def create_task(self, goal: Any, session_id: Any = None, success_criteria: Any = None, checkpoint_paths: Any = None) -> dict[str, Any]:
         """Submit a goal; returns the new task's identity and status."""
         if not isinstance(goal, str) or not goal.strip():
             raise ApiError("malformed_request", "goal must be a non-empty string")
         if len(goal) > MAX_GOAL_CHARS:
             raise ApiError("malformed_request", "goal exceeds size limit")
-        task, _ = self._runtime.manager.create_task(goal.strip(), goal.strip())
+        if self._context_guard is not None and self._context_guard(goal):
+            raise ApiError("malformed_request", "Remove credentials from the message before sending it")
+        from ai_ecosystem.agent.orchestrator.completion import criteria_data
+        import json
+        try:
+            criteria = criteria_data(success_criteria) if success_criteria is not None else []
+        except ValueError:
+            raise ApiError("malformed_request", "Invalid bounded artifact completion checks") from None
+        if self._context_guard is not None and self._context_guard(json.dumps(criteria)):
+            raise ApiError("malformed_request", "Remove credentials from completion checks")
+        paths = []
+        if checkpoint_paths is not None:
+            from ai_ecosystem.agent.orchestrator.checkpoints import WorkspaceCheckpoints
+            try:
+                paths = WorkspaceCheckpoints.paths(checkpoint_paths)
+                if paths and self._checkpoints is None:
+                    raise ValueError("Unavailable")
+            except (TypeError, ValueError):
+                raise ApiError("malformed_request", "Invalid checkpoint file selection") from None
+        if self._context_guard is not None and self._context_guard(json.dumps(paths)):
+            raise ApiError("malformed_request", "Remove credentials from checkpoint file names")
+        if self._conversations is not None and isinstance(session_id, str):
+            rows = self._runtime.db.query("SELECT parent_id FROM conversations WHERE id=?", (session_id,))
+            if rows and rows[0][0] is not None:
+                raise ApiError("malformed_request", "Continue a child through delegation in its parent conversation")
+        task, context = self._runtime.manager.create_task(goal.strip(), goal.strip())
+        if criteria:
+            context.metadata["success_criteria"] = criteria
+            self._runtime.contexts_repo.save(context)
+        sid = None
+        if self._conversations is not None:
+            if session_id is not None and (not isinstance(session_id, str) or not session_id):
+                self._runtime.manager.transition(task.id, TaskState.FAILED)
+                raise ApiError("malformed_request", "session_id must be a nonempty string")
+            sid = session_id or self._conversations.create(goal.strip())
+            try:
+                self._conversations.attach(task.id, sid, goal.strip())
+            except ValueError as exc:
+                self._runtime.manager.transition(task.id, TaskState.FAILED)
+                raise ApiError("invalid_transition", str(exc)) from None
+        if paths:
+            try:
+                self._checkpoints.capture(task.id, paths)
+            except (ValueError, OSError):
+                if sid:
+                    self._conversations.release(sid, task.id)
+                self._runtime.manager.transition(task.id, TaskState.FAILED)
+                raise ApiError("malformed_request", "Could not establish a safe checkpoint for the selected files") from None
         if self._dispatch is not None:
-            self._dispatch(task.id)
-        return self._task_view(task)
+            try:
+                self._dispatch(task.id)
+            except Exception:
+                if sid:
+                    self._conversations.release(sid, task.id)
+                self._runtime.manager.transition(task.id, TaskState.FAILED)
+                raise
+        view = self._task_view(task)
+        if sid:
+            view["session_id"] = sid
+        return view
+
+    def task_checkpoints(self, task_id: str) -> list:
+        self._require(task_id)
+        return self._checkpoints.list(task_id) if self._checkpoints else []
+
+    def restore_checkpoint(self, task_id: str, checkpoint_id: str) -> dict:
+        self._require(task_id)
+        if self._checkpoints is None:
+            raise ApiError("unsupported", "Workspace checkpoints are unavailable")
+        try:
+            return self._checkpoints.restore(task_id, checkpoint_id)
+        except (ValueError, OSError):
+            raise ApiError("invalid_transition", "Restore unavailable, denied, conflicted or requires reconciliation. Check task events and Docker configuration.") from None
+
+    def list_conversations(self) -> list[dict]:
+        return self._conversations.list() if self._conversations else []
+
+    def conversation_messages(self, sid: str) -> list[dict]:
+        if not self._conversations:
+            raise ApiError("unavailable", "Conversations are unavailable")
+        return self._conversations.messages(sid)
+
+    def reconcile_conversation(self, sid: str, confirmed_stopped: bool) -> dict:
+        if not self._conversations or confirmed_stopped is not True:
+            raise ApiError("malformed_request", "Confirm that you checked unresolved work before continuing")
+        rows = self._runtime.db.query("SELECT active_task FROM conversations WHERE id=?", (sid,))
+        if not rows or not rows[0][0]:
+            raise ApiError("invalid_transition", "No unresolved turn in this conversation")
+        task_id = rows[0][0]
+        ctx = self._runtime.manager.get_context(task_id)
+        if ctx is None or not ctx.metadata.get("agent_result", {}).get("termination_unknown"):
+            raise ApiError("invalid_transition", "The current turn is still active")
+        from ai_ecosystem.intelligence.models.providers import ModelMessage
+        self._conversations.append(sid, task_id, ModelMessage(role="user", internal=True, content="The operator confirmed they inspected unresolved work and it is safe to continue. Future actions still require normal authorization."))
+        ctx.metadata["operator_reconciled"] = True
+        self._runtime.contexts_repo.save(ctx)
+        self._conversations.release(sid, task_id)
+        return {"session_id": sid, "reconciled": True}
 
     def get_task(self, task_id: str) -> dict[str, Any]:
         """One task's identity and status (never fabricated)."""
@@ -118,6 +249,15 @@ class RuntimeAPI:
     def cancel_task(self, task_id: str) -> dict[str, Any]:
         """Cancel a task (safe: a legal state transition, nothing killed)."""
         task = self._require(task_id)
+        if self._conversations is not None and self._conversations.session_for(task_id) and task.state not in (TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED):
+            ctx = self._runtime.manager.get_context(task_id)
+            if ctx is None:
+                raise ApiError("not_found", "Task context is unavailable")
+            ctx.metadata["cancellation_requested"] = True
+            self._runtime.contexts_repo.save(ctx)
+            if self._on_cancel is not None:
+                self._on_cancel(task_id)
+            return {**self._task_view(task), "cancellation_requested": True}
         if task.state in (TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED):
             raise ApiError("invalid_transition", f"task is already {task.state.value}")
         updated = self._runtime.manager.transition(task.id, TaskState.CANCELLED)
@@ -180,6 +320,14 @@ class RuntimeAPI:
         if not isinstance(result, dict):
             raise ApiError("unavailable", "task has no result yet")
         return result
+
+    def get_task_inference(self, task_id: str) -> dict[str, Any]:
+        self._require(task_id)
+        from ai_ecosystem.agent.orchestrator.inference import InferenceJournal
+        return {"task_id": task_id, "attempts": InferenceJournal(self._runtime.db).attempts(task_id)}
+
+    def get_learning_feedback(self) -> dict:
+        return self._feedback.status() if self._feedback else {"mode": "DISABLED", "event_count": 0, "proposals": [], "automatic_adoption": False}
 
     # -- human approvals -------------------------------------------------
 
@@ -250,9 +398,12 @@ class RuntimeAPI:
                 {"id": item.id, "name": item.name, "status": item.status.value}
                 for item in self._subagents._agents.list()  # noqa: SLF001 - redacted read-only view
             ]
-        result = {"tasks": counts}
+        result: dict[str, Any] = {"tasks": counts}
         if self._subagents is not None:
             result.update({"subagents": agents, "subagent_count": len(agents)})
+        if self._conversations is not None:
+            children = self._runtime.db.query("SELECT active_task FROM conversations WHERE parent_id IS NOT NULL AND active_task IS NOT NULL")
+            result["active_subagents"] = sum(1 for row in children if (child_task := self._runtime.manager.get_task(row[0])) is not None and child_task.state not in (TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED))
         return result
 
     def recent_permission_events(self, limit: int = 20) -> list[dict[str, Any]]:
@@ -301,8 +452,23 @@ class RuntimeAPI:
             return self._model_settings_setter(settings)
         except ApiError:
             raise
-        except (TypeError, ValueError) as exc:
-            raise ApiError("malformed_request", str(exc)) from exc
+        except (TypeError, ValueError):
+            raise ApiError("malformed_request", "Invalid provider settings; check endpoint, model, credential variable and remote permission. Ollama requires loopback endpoints.") from None
+
+    def discover_models(self, settings: Any) -> dict:
+        from ai_ecosystem.intelligence.models.compatible import CompatibleSettings, discover_models
+        try:
+            if not isinstance(settings, dict):
+                raise ValueError("Settings must be an object")
+            if settings.get("provider", "ollama") == "ollama":
+                return self.check_ollama(settings.get("endpoint", "http://127.0.0.1:11434"))
+            return discover_models(CompatibleSettings.model_validate(settings))
+        except (TypeError, ValueError):
+            raise ApiError("malformed_request", "Invalid discovery settings; review endpoint and remote permission") from None
+
+    def task_draft(self, task_id: str) -> dict:
+        self._require(task_id)
+        return self._conversations.draft(task_id) if self._conversations else {"text": "", "verified": False}
 
     def check_ollama(self, endpoint: str = "http://127.0.0.1:11434") -> dict[str, Any]:
         """Probe a local Ollama endpoint and return its installed model tags."""

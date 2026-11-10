@@ -56,7 +56,7 @@ from ai_ecosystem.learning.models import (
 )
 from ai_ecosystem.system.monitor.models import SystemSnapshot
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 
 _DDL = [
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -101,6 +101,20 @@ _MIGRATIONS: dict[int, list[str]] = {
     3: [
         "CREATE TABLE IF NOT EXISTS approvals "
         "(id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    ],
+    4: [
+        "CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL, parent_id TEXT, active_task TEXT, created_at TEXT NOT NULL)",
+        "CREATE TABLE conversation_messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, task_id TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)",
+        "CREATE INDEX conversation_messages_session ON conversation_messages(session_id, seq)",
+        "CREATE TABLE conversation_turns (task_id TEXT PRIMARY KEY, session_id TEXT NOT NULL)",
+        "CREATE TABLE conversation_summaries (session_id TEXT PRIMARY KEY, upto_seq INTEGER NOT NULL, content TEXT NOT NULL)",
+    ],
+    5: [
+        "CREATE TABLE conversation_agents (session_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, allowed_tools TEXT NOT NULL)",
+        "CREATE TABLE inference_attempts (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, snapshot TEXT NOT NULL)",
+        "CREATE INDEX inference_attempts_task ON inference_attempts(task_id)",
+        "CREATE TABLE execution_observations (id TEXT PRIMARY KEY, base_hash TEXT NOT NULL, action_hash TEXT NOT NULL)",
+        "CREATE INDEX execution_observations_base ON execution_observations(base_hash)",
     ],
 }
 
@@ -188,16 +202,14 @@ class Database:
             if outermost:
                 self._conn.execute("BEGIN IMMEDIATE")
             self._tx_depth += 1
-        try:
-            yield self
-        except Exception:
-            with self._lock:
+            try:
+                yield self
+            except Exception:
                 self._tx_depth -= 1
                 if outermost:
                     self._conn.execute("ROLLBACK")
-            raise
-        else:
-            with self._lock:
+                raise
+            else:
                 self._tx_depth -= 1
                 if outermost:
                     self._conn.execute("COMMIT")

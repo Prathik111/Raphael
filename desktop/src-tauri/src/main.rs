@@ -119,10 +119,8 @@ fn backend_get_status(path: &str, credential: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Verify both routes required by the current desktop UI. Checking only
-/// /settings/model incorrectly accepted intermediate backends that did not yet
-/// implement automatic Ollama model discovery.
-fn backend_supports_model_settings() -> bool {
+/// Verify settings, MCP and durable-conversation routes before reusing a backend.
+fn backend_supports_current_api() -> bool {
     let credential = match std::fs::read_to_string(data_dir().join("api_credential")) {
         Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
         _ => return false,
@@ -131,6 +129,9 @@ fn backend_supports_model_settings() -> bool {
         return false;
     }
     if backend_get_status("/mcp/servers", &credential).as_deref() != Some("200") {
+        return false;
+    }
+    if backend_get_status("/conversations", &credential).as_deref() != Some("200") {
         return false;
     }
     // The endpoint can return 500 when Ollama is offline, but that still proves
@@ -414,7 +415,7 @@ fn ensure_backend() -> Backend {
     // killing its child; reclaim the port only from our own orphan.
     reap_own_orphan(&dir);
     if port_open() {
-        if backend_supports_model_settings() {
+        if backend_supports_current_api() {
             return Backend {
                 child: None,
                 status: BackendStatus {
@@ -441,7 +442,7 @@ fn ensure_backend() -> Backend {
                         state: "failed",
                         url: BACKEND_URL,
                         detail: format!(
-                            "A process is already listening on {} but does not support the current Raphael settings API. Close the older/manual backend on port {} and restart Raphael.",
+                            "A process is already listening on {} but does not support the current Raphael settings and conversation API. Close the older/manual backend on port {} and restart Raphael.",
                             BACKEND_URL, BACKEND_PORT
                         ),
                     },

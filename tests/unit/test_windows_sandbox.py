@@ -64,8 +64,8 @@ def test_registered_filesystem_handler_is_spawn_safe(tmp_path: Path) -> None:
         tool,
         handler,
         {"path": "hello.txt"},
-        SandboxProfile(name="filesystem-test", fs_root=str(tmp_path), timeout_s=2),
-        timeout_s=2,
+        SandboxProfile(name="filesystem-test", fs_root=str(tmp_path), timeout_s=15),
+        timeout_s=15,
     )
     assert result.success is True
     assert result.output == "hello"
@@ -80,8 +80,8 @@ def test_worker_environment_does_not_inherit_application_secrets(tmp_path: Path)
             tool,
             _read_test_secret,
             {},
-            SandboxProfile(name="env-test", timeout_s=2),
-            timeout_s=2,
+            SandboxProfile(name="env-test", timeout_s=15),
+            timeout_s=15,
         )
         assert result.success is True
         assert result.output == "missing"

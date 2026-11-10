@@ -338,6 +338,16 @@ def test_reconnect_cannot_reset_durable_semantic_replay_identity(kit):
     assert manager.connections["test"].calls == []
 
 
+def test_new_terminal_permission_field_does_not_change_existing_server_identity(kit):
+    import hashlib
+    manager, registry, _ = kit
+    name = enable(manager)
+    config = manager.configs["test"]
+    legacy_config = config.model_dump(exclude={"enabled", "timeout_s", "terminal_access"})
+    digest = hashlib.sha256(json.dumps(legacy_config, sort_keys=True).encode()).hexdigest()
+    assert registry.get(name).action_identity == f"mcp:test:{digest}:echo"
+
+
 def test_known_credential_is_blocked_before_request_events_or_approval(kit):
     from ai_ecosystem.core.events import EventBus, InMemoryEventStore
     manager, registry, _ = kit

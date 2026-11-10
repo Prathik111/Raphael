@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pydantic import BaseModel
 
 from ai_ecosystem.agent.planner.validator import PlanValidator
-from ai_ecosystem.core.models.domain import Plan
+from ai_ecosystem.core.models.domain import Plan, PlanStep
 from ai_ecosystem.tools.local.clock import is_date_question
 from ai_ecosystem.intelligence.models.providers import (
     ModelProvider,
@@ -169,8 +169,12 @@ class ModelReasoningBackend(ReasoningBackend):
         from ai_ecosystem.core.errors.exceptions import AiEcosystemError, ModelError
 
         validator = PlanValidator(set(available_tools), *self._contracts())
+        if set(available_tools) == {"agent.respond"}:
+            # With no executable capabilities, a plan-generation round cannot
+            # add useful work. The reply still passes the ordinary ToolRunner.
+            return validator.validate(self._direct_response_plan(goal, context))
         if "system.date" in available_tools and is_date_question(goal):
-            return validator.validate(Plan(goal=goal, steps=[{"id": "date", "description": "Read the local date", "tools": ["system.date"], "arguments": {}, "verification": "clock returned a date", "completion_criteria": "date is available"}], final_verification="local clock observed"))
+            return validator.validate(Plan(goal=goal, steps=[PlanStep(id="date", description="Read the local date", tools=["system.date"], arguments={}, verification="clock returned a date", completion_criteria="date is available")], final_verification="local clock observed"))
         try:
             candidate = validator.validate(self.draft(goal, available_tools, context=context))
             if not self._looks_action_oriented(goal) and "agent.respond" in available_tools and not self._uses_mcp(candidate):
@@ -198,13 +202,13 @@ class ModelReasoningBackend(ReasoningBackend):
                 return validator.validate(self._direct_response_plan(goal, context))
             query = explicit.group(1).strip()[:500]
             if query:
-                return validator.validate(Plan(goal=goal, steps=[{
+                return validator.validate(Plan(goal=goal, steps=[PlanStep.model_validate({
                     "id": "search", "description": "Search for information needed by the user",
                     "dependencies": [], "tools": ["web.search"],
                     "arguments": {"query": query, "max_results": 5},
                     "risk": "HIGH", "verification": "search returned sources",
                     "completion_criteria": "relevant sources are available",
-                }], final_verification="search sources returned"))
+                })], final_verification="search sources returned"))
         raise last_error
 
     @staticmethod

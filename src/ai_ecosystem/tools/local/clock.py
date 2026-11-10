@@ -31,4 +31,4 @@ def _date(_arguments: dict) -> ToolResult:
 
 
 def clock_tools() -> list[tuple[Tool, ToolHandler]]:
-    return [(Tool(name="system.date", description="Read today's date and local time zone from the system clock.", input_schema={"required": []}, risk_level=RiskLevel.LOW, capabilities=["clock.read"]), _date)]
+    return [(Tool(name="system.date", description="Read today's date and local time zone from the system clock.", input_schema={"additionalProperties": False, "required": []}, risk_level=RiskLevel.LOW, capabilities=["clock.read"]), _date)]

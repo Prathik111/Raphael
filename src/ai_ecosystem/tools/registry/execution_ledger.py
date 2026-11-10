@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -69,6 +70,32 @@ class ExecutionLedger:
             updated_at=datetime.fromisoformat(row[6]),
             result_hash=row[7],
         )
+
+    def begin_observation(self, task_id: str, tool: str, arguments: dict[str, Any]) -> ExecutionRecord:
+        """Allocate a durable host-owned read identity, without replaying uncertain work."""
+        base = action_hash(task_id, tool, arguments)
+        with self._db.transaction():
+            rows = self._db.query(
+                "SELECT l.state FROM execution_observations o JOIN execution_ledger l ON l.action_hash=o.action_hash WHERE o.base_hash=?",
+                (base,),
+            )
+            if any(row[0] not in {"COMPLETED", "FAILED", "CANCELLED"} for row in rows):
+                raise ValueError("Earlier observation has uncertain state; reconcile before refreshing")
+            # Include pre-upgrade reservations in the uncertainty check too.
+            prior = self.get(base)
+            if prior and prior.state not in {ExecutionState.COMPLETED, ExecutionState.FAILED, ExecutionState.CANCELLED}:
+                raise ValueError("Earlier observation has uncertain state; reconcile before refreshing")
+            identity = uuid.uuid4().hex
+            record = self.begin(task_id, tool + ":observation:" + identity, arguments)
+            self._db.write("INSERT INTO execution_observations VALUES (?, ?, ?)", (identity, base, record.action_hash))
+            return record
+
+    def claim_once(self, task_id: str, tool: str, arguments: dict[str, Any]) -> tuple[ExecutionRecord, bool]:
+        with self._db.transaction():
+            existing = self.get(action_hash(task_id, tool, arguments))
+            if existing is not None:
+                return existing, False
+            return self.begin(task_id, tool, arguments), True
 
     def begin(self, task_id: str, tool: str, arguments: dict[str, Any]) -> ExecutionRecord:
         digest = action_hash(task_id, tool, arguments)

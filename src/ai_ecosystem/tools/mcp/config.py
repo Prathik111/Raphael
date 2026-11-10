@@ -18,7 +18,8 @@ from ai_ecosystem.core.secrets import looks_like_secret_value
 class ServerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")
-    transport: Literal["stdio", "http"] = "stdio"
+    transport: Literal["stdio", "http", "terminal"] = "stdio"
+    terminal_access: Literal["read-only", "workspace-write"] = "read-only"
     command: str = ""
     args: list[str] = Field(default_factory=list, max_length=64)
     url: str = ""
@@ -56,7 +57,10 @@ class ServerConfig(BaseModel):
             raise ValueError(
                 "Credential command-line flags are not supported; use environment variable names"
             )
-        if self.transport == "stdio":
+        if self.transport == "terminal":
+            if self.command or self.args or self.url or self.env_names:
+                raise ValueError("Built-in terminal uses runtime-owned launch settings only")
+        elif self.transport == "stdio":
             if not self.command.strip() or self.url:
                 raise ValueError("stdio requires a command and no URL")
             if Path(self.command).stem.lower() in {
@@ -155,6 +159,12 @@ def discover_configs(workspace: Path, home: Path | None = None) -> tuple[list[di
 
 
 COMMUNITY_SERVERS = [
+    {
+        "name": "Terminal (built in)",
+        "description": "Approved Linux commands in Docker. Choose read-only or workspace write access; network access is blocked.",
+        "url": "https://github.com/Prathik111/Raphael/blob/main/docs/TERMINAL_MCP.md",
+        "config": {"id": "terminal", "transport": "terminal", "terminal_access": "read-only", "timeout_s": 120},
+    },
     {
         "name": "Fetch",
         "description": "Fetch public web pages.",

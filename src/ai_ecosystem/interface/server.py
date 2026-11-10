@@ -98,13 +98,29 @@ class _Handler(BaseHTTPRequestHandler):
             elif method == "POST" and parts == ["tasks"]:
                 body = self._read_json()
                 goal = body.get("goal") if isinstance(body, dict) else None
-                self._send(201, self.api.create_task(goal))
+                self._send(201, self.api.create_task(goal, body.get("session_id") if isinstance(body, dict) else None, body.get("success_criteria") if isinstance(body, dict) else None, body.get("checkpoint_paths") if isinstance(body, dict) else None))
+            elif method == "GET" and parts == ["conversations"]:
+                self._send(200, self.api.list_conversations())
+            elif method == "GET" and len(parts) == 3 and parts[0] == "conversations" and parts[2] == "messages":
+                self._send(200, self.api.conversation_messages(parts[1]))
+            elif method == "POST" and len(parts) == 3 and parts[0] == "conversations" and parts[2] == "reconcile":
+                body = self._read_json()
+                self._send(200, self.api.reconcile_conversation(parts[1], isinstance(body, dict) and body.get("confirmed_stopped") is True))
             elif method == "GET" and parts == ["tasks"]:
                 self._send(200, self.api.list_tasks())
             elif method == "GET" and len(parts) == 2 and parts[0] == "tasks":
                 self._send(200, self.api.get_task(parts[1]))
             elif method == "GET" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "status":
                 self._send(200, self.api.get_task_status(parts[1]))
+            elif method == "GET" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "inference":
+                self._send(200, self.api.get_task_inference(parts[1]))
+            elif method == "GET" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "draft":
+                self._send(200, self.api.task_draft(parts[1]))
+            elif method == "GET" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "checkpoints":
+                self._send(200, self.api.task_checkpoints(parts[1]))
+            elif method == "POST" and len(parts) == 5 and parts[0] == "tasks" and parts[2] == "checkpoints" and parts[4] == "restore":
+                self._read_json()
+                self._send(200, self.api.restore_checkpoint(parts[1], parts[3]))
             elif method == "GET" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "result":
                 self._send(200, self.api.get_task_result(parts[1]))
             elif method == "POST" and len(parts) == 3 and parts[0] == "tasks" and parts[2] == "cancel":
@@ -133,6 +149,18 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, self.api.mcp_action(parts[1], self._read_json()))
             elif method == "GET" and parts == ["settings", "model"]:
                 self._send(200, self.api.get_model_settings())
+            elif method == "GET" and parts == ["memory"]:
+                self._send(200, self.api.memory_action("list", {"session_id": query.get("session_id", [None])[0]}))
+            elif method == "POST" and parts == ["settings", "memory"]:
+                self._send(200, self.api.memory_action("settings", self._read_json()))
+            elif method == "POST" and len(parts) == 2 and parts[0] == "memory" and parts[1] in {"clear", "forget"}:
+                self._send(200, self.api.memory_action(parts[1], self._read_json()))
+            elif method == "GET" and parts == ["settings", "obsidian"]:
+                self._send(200, self.api.obsidian_settings())
+            elif method == "POST" and parts == ["settings", "obsidian"]:
+                self._send(200, self.api.obsidian_settings(self._read_json()))
+            elif method == "POST" and parts == ["settings", "model", "discover"]:
+                self._send(200, self.api.discover_models(self._read_json()))
             elif method == "POST" and parts == ["settings", "model"]:
                 self._send(200, self.api.update_model_settings(self._read_json()))
             elif method == "GET" and parts == ["settings", "ollama", "models"]:
@@ -140,6 +168,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, self.api.check_ollama(endpoint))
             elif method == "GET" and parts == ["skills"]:
                 self._send(200, self.api.get_skills())
+            elif method == "GET" and parts == ["learning", "feedback"]:
+                self._send(200, self.api.get_learning_feedback())
             elif method == "GET" and parts == ["approvals"]:
                 self._send(200, self.api.list_approvals(query.get("status", ["PENDING"])[0] or "PENDING"))
             elif method == "POST" and len(parts) == 3 and parts[0] == "approvals" and parts[2] in ("approve", "deny"):

@@ -147,6 +147,15 @@ def test_fairness_fifo_for_equal_priority(setup):
     assert [job.goal for job in ran] == ["job-0", "job-1", "job-2"]
 
 
+def test_fifo_survives_equal_clock_ticks_reversed_ids_and_scheduler_restart(setup):
+    scheduler, repo, calls = setup
+    moment = utcnow()
+    for name, identifier in (("first", "z"), ("second", "a")):
+        scheduler.submit(_job(name, id=identifier, created_at=moment))
+    restarted = GlobalScheduler(repo, _router(), dispatch=lambda job, _: "done")
+    assert [job.goal for job in restarted.tick()] == ["first", "second"]
+
+
 def test_policy_rejection(setup):
     router = ComputeRouter(
         {"local": ProviderCapabilities(name="local", local=True, ram_gb=1.0)},

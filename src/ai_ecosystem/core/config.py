@@ -30,6 +30,10 @@ class AppConfig(BaseModel):
     allow_shells: bool = False
     max_workers: int = 2
     max_queued_tasks: int = 16
+    sandbox_backend: Literal["process", "docker"] = "process"
+    sandbox_image: str = ""
+    sandbox_endpoint: str = ""
+    observation_mode: Literal["DISABLED", "SESSION_ONLY", "LOCAL_PERSISTENCE", "LEARNING_ENABLED"] = "DISABLED"
     # Human-approval floor: "" disables approvals (auto-grant behavior);
     # "HIGH"/"CRITICAL" (or "MEDIUM") pauses matching calls until a
     # human approves the exact arguments (AI_ECO_REQUIRE_APPROVAL).
@@ -67,6 +71,10 @@ class AppConfig(BaseModel):
             "allow_shells",
             "max_workers",
             "max_queued_tasks",
+            "sandbox_backend",
+            "sandbox_image",
+            "sandbox_endpoint",
+            "observation_mode",
             "require_approval",
         )
         for field in fields:

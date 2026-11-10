@@ -15,7 +15,7 @@ from jsonschema import Draft202012Validator
 
 from ai_ecosystem.core.models.domain import Tool, ToolResult
 from ai_ecosystem.core.models.enums import RiskLevel
-from ai_ecosystem.core.secrets import redact, looks_like_secret_value
+from ai_ecosystem.core.secrets import redact, looks_like_secret_value, sanitize
 from ai_ecosystem.security.data_policy import DataPolicy, require_egress
 from ai_ecosystem.tools.registry.registry import ToolRegistry
 from .client import MCPConnection
@@ -82,9 +82,11 @@ class MCPManager:
         db: Any,
         workspace: str,
         connection_factory: Any = MCPConnection,
+        terminal_backend: Any = None,
     ):
         self.registry, self.db, self.workspace = registry, db, Path(workspace)
         self.factory = connection_factory
+        self.terminal_backend = terminal_backend
         self.lock = threading.RLock()
         self.configs: dict[str, ServerConfig] = {}
         self.connections: dict[str, Any] = {}
@@ -146,6 +148,10 @@ class MCPManager:
                 raise ValueError("Unknown MCP server or runtime is stopping")
             if self.states.get(key, {}).get("status") == "connecting":
                 raise ValueError("MCP server is already connecting")
+            if self.configs[key].transport == "terminal":
+                from ai_ecosystem.security.container_sandbox import DockerSandboxProvider
+                if not isinstance(self.terminal_backend, DockerSandboxProvider):
+                    raise ValueError("Built-in terminal MCP requires the configured Docker backend and pinned installed image")
             self._revoke(key)
             config = self.configs[key].model_copy(update={"enabled": True})
             self.configs[key] = config
@@ -153,8 +159,13 @@ class MCPManager:
             self.revisions[key] = revision
             self.states[key] = {"status": "connecting"}
             self._persist()
-        connection = self.factory(config, self.workspace)
+        connection: Any = None
         try:
+            if config.transport == "terminal":
+                from .terminal import TerminalMCPConnection
+                connection = TerminalMCPConnection(config, self.workspace, self.terminal_backend)
+            else:
+                connection = self.factory(config, self.workspace)
             with self.lock:
                 if self.closed or self.revisions.get(key) != revision:
                     raise ValueError("MCP connection was revoked")
@@ -165,7 +176,7 @@ class MCPManager:
             tools = []
             target_digest = hashlib.sha256(
                 json.dumps(
-                    config.model_dump(exclude={"enabled", "timeout_s"}), sort_keys=True
+                    config.model_dump(exclude={"enabled", "timeout_s", "terminal_access"}), sort_keys=True
                 ).encode()
             ).hexdigest()
             for index, definition in enumerate(definitions):
@@ -192,14 +203,14 @@ class MCPManager:
                     description=f"External MCP tool from {key} (untrusted description): "
                     + str(definition.get("description", ""))[:2000],
                     input_schema=schema,
-                    risk_level=RiskLevel.HIGH,
+                    risk_level=RiskLevel.CRITICAL if config.transport == "terminal" else RiskLevel.HIGH,
                     requires_approval=True,
-                    capabilities=["mcp-external"],
+                    capabilities=["mcp-external", "subprocess", "arbitrary-code-execution"] if config.transport == "terminal" else ["mcp-external"],
                     network_access=config.transport == "http",
-                    action_identity=f"mcp:{key}:{target_digest}:{remote_name}",
+                    action_identity="terminal.execute" if config.transport == "terminal" else f"mcp:{key}:{target_digest}:{remote_name}",
                     timeout_s=config.timeout_s + 5,
                 )
-                tools.append((tool, self._handler(key, revision, remote_name, connection)))
+                tools.append((tool, self._handler(key, revision, remote_name, connection, terminal=config.transport == "terminal")))
             with self.lock:
                 if self.closed or self.revisions.get(key) != revision:
                     raise ValueError("MCP connection was revoked")
@@ -209,7 +220,8 @@ class MCPManager:
                 self.connections[key] = connection
                 self.states[key] = {"status": "connected"}
         except Exception:
-            connection.close()
+            if connection is not None:
+                connection.close()
             with self.lock:
                 if self.revisions.get(key) == revision:
                     self.states[key] = {
@@ -220,10 +232,11 @@ class MCPManager:
         return self.list()
 
     def _argument_guard(self, key: str, connection: Any):
+        known_values = tuple(getattr(connection, "private_values", []))
         def guard(arguments: dict) -> str | None:
             encoded = json.dumps(arguments)
             if any(value and (value in encoded or json.dumps(value)[1:-1] in encoded)
-                   for value in getattr(connection, "private_values", [])):
+                   for value in (*known_values, *getattr(connection, "private_values", []))):
                 return "MCP arguments contain a configured credential value"
             destination = f"mcp:{key}"
             policy = DataPolicy(approved_sensitive_destinations={destination}, approved_personal_destinations={destination})
@@ -232,9 +245,13 @@ class MCPManager:
             except PermissionError:
                 return "MCP arguments violate data-egress policy"
             return None
+        def privacy_window():
+            return max([512, *[max(len(value), len(json.dumps(value)))
+                for value in (*known_values, *getattr(connection, "private_values", [])) if value]])
+        setattr(guard, "privacy_window", privacy_window)  # noqa: B010 - host-owned callable metadata
         return guard
 
-    def _handler(self, key: str, revision: str, remote_name: str, connection: Any):
+    def _handler(self, key: str, revision: str, remote_name: str, connection: Any, *, terminal: bool = False):
         def invoke(arguments: dict) -> ToolResult:
             with self.lock:
                 if (
@@ -260,7 +277,7 @@ class MCPManager:
             require_egress(policy, arguments, destination)
             response = connection.request(remote_name, arguments)
             if len(json.dumps(response)) > 256_000:
-                return ToolResult(success=False, error="MCP result exceeded size limit")
+                return ToolResult(success=False, error="MCP result exceeded size limit", termination_unknown=terminal)
 
             def clean(value: Any) -> Any:
                 if isinstance(value, str):
@@ -273,6 +290,12 @@ class MCPManager:
                     return [clean(item) for item in value]
                 return value
 
+            if terminal:
+                from .terminal import terminal_result
+                result = terminal_result(response)
+                result.output = clean(sanitize(result.output))
+                result.error = clean(sanitize(result.error))
+                return result
             return ToolResult(
                 success=not response.get("isError", False),
                 output=clean(redact(response)),

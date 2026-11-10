@@ -32,6 +32,7 @@ class ScheduledJob(Entity):
     goal: str = ""
     requirements: ComputeRequirements = Field(default_factory=ComputeRequirements)
     priority: int = 0
+    enqueue_order: int = 0
     deadline: datetime | None = None
     dependencies: list[str] = Field(default_factory=list)
     idempotency_key: str = ""
@@ -157,7 +158,7 @@ class GlobalScheduler:
             if self._in_quiet_hours(moment):
                 continue
             ready.append(job)
-        ready.sort(key=lambda job: (-job.priority, job.created_at, job.id))
+        ready.sort(key=lambda job: (-job.priority, job.created_at, job.enqueue_order))
         return ready
 
     def _run_one(self, job: ScheduledJob, moment: datetime) -> ScheduledJob:
@@ -246,9 +247,14 @@ class SqliteScheduledJobRepository:
         from ai_ecosystem.core.persistence.sqlite import _SnapshotTable
 
         self._t = _SnapshotTable(db, "scheduler_jobs", ScheduledJob)
+        self._db = db
 
     def create(self, item: ScheduledJob) -> ScheduledJob:
-        return self._t.create(item)
+        with self._db.transaction():
+            created = self._t.create(item)
+            rows = self._db.query("SELECT rowid FROM scheduler_jobs WHERE id=?", (created.id,))
+            created.enqueue_order = int(rows[0][0])
+            return self._t.update(created)
 
     def get(self, item_id: str) -> ScheduledJob | None:
         return self._t.get(item_id)

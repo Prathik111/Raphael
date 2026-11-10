@@ -1,3 +1,456 @@
+## Update - 2026-11-10 - Automatic long-term facts
+
+Settings → Memory now offers **Automatically save long-term facts**. The
+setting defaults to off and is independent of automatic preferences. With
+long-term memory and fact capture enabled at both submission and execution,
+an admitted root turn can save an allowlisted standalone technical statement
+before inference. The categories cover operating systems, languages being
+learned, code editors, shells, databases, and development tools. The original
+statement remains unverified and carries its conversation source. Existing
+privacy guards apply, and automatic records are ineligible for cloud sync.
+
+Facts use the existing long-term store and appear with an automatic-save label.
+The newest automatic statement in a category replaces the previous value. A
+durable sequence marker prevents queue races and restoration after Forget.
+Topical recall uses complete phrases and explicit aliases. It preserves C# and
+C++ and avoids interpreting ordinary uses of “go” as the programming language.
+The legacy personalization context also excludes automatic facts from its
+unconditional facts list. The approval flow covers quotes outside automatic
+capture. [Memory and Obsidian](MEMORY_AND_OBSIDIAN.md)
+
+The full backend suite passed 987 tests in 71.45 seconds. Four Windows symlink
+tests and seven opt-in Docker cases were skipped. One upstream MCP SDK
+deprecation warning remained. The focused memory, scope, recall, and queue suite
+passed 85 tests. All five browser tests passed, including the setting and
+saved-fact label with a mocked API. The desktop build, Ruff, mypy, and diff
+whitespace checks passed. Live model adherence to recalled facts was not evaluated.
+
+---
+
+## Update - 2026-11-10 - Automatic personal preferences
+
+Raphael now offers opt-in automatic saving for standalone user statements about
+response length, tone, format, units, and supported programming languages. An
+admitted root chat captures the preference before inference if automatic saving
+and long-term memory are enabled both at submission and at execution. The
+runtime matches the current user message against a fixed set of patterns and
+checks current and retained credential guards. Each saved preference remains
+unverified and uses the existing global long-term store with cloud sync disabled
+for that record. It appears in new chat context regardless of keyword overlap.
+Settings labels automatic preferences and supports forgetting them. The exact
+approval path for broader memories remains available.
+
+Each preference category keeps one active automatic record. A transaction
+updates the record and a content-free sequence marker together. The marker
+survives Forget and prevents older queued turns from restoring the value. Queue
+rejection cannot capture a preference. Regression checks cover both cases,
+opt-in, child exclusion, credential denial, and cross-chat recall.
+
+Preference profiles and project-scoped storage already exist. Desktop chat
+currently uses the `default` project. User-created projects, project chat
+membership, shared instructions, and project file grouping remain unavailable.
+See [Memory and Obsidian](MEMORY_AND_OBSIDIAN.md).
+
+The full backend suite passed 974 tests in 72.70 seconds, with 11 skips and one
+upstream MCP SDK deprecation warning. Four skips require Windows symlink
+privileges and seven are opt-in Docker cases. The final focused memory and queue
+checks passed all 16 tests. The frontend build, all 5 browser journeys, Ruff,
+mypy, and diff whitespace checks passed. Browser verification used a mocked
+local API. Backend regressions used temporary databases and a mock model for
+queue admission and context behavior. Live model adherence to the preferences
+was not evaluated. Read-only review found no remaining blockers after the queue
+and ordering fixes.
+
+---
+
+## Update - 2026-11-06: Short/long-term memory and Obsidian
+
+Production now distinguishes expiring conversation working notes from approved
+long-term knowledge. `agent.note` stores at most twelve host-scoped keyed notes,
+2,000 characters each, with default 24-hour/configurable 1–168-hour lifetime.
+Working state survives restart/compaction but cannot cross sessions or promote
+itself to global facts. Recent user context and bounded current/saved notes are
+projected each turn; runtime memory projection records are excluded from durable
+compaction summaries. Original chat/tool history and older summaries are retained.
+Memory retrieval/conflict/cloud-list paths now honor retention without waiting
+for an explicit purge. Expired working records are deleted lazily on session access.
+
+Long-term exact user quotes remain HIGH-risk, approval-gated unverified statements.
+Settings provides retention/enable controls, short-term clear, saved-memory viewing,
+forgetting and explicit Markdown download. Native Obsidian status/search/read tools
+operate on an explicitly connected read-only local vault. Root/configuration IDs,
+directory identity, opened-handle checks and hardlink/hidden/ADS/traversal rejection
+confine bounded note snapshots. Search supports short/Unicode tokens and reports
+truncation. Root-only `obsidian.import` copies one approved exact excerpt into
+unverified saved memory with note hash/source/timestamp. It never edits vault files
+or automatically synchronizes later note changes.
+
+Security review exposed and fixed retained-privacy and canonical-network-path
+issues: knowledge checks now use invoking-turn deny guards before output events,
+including after provider replacement or MCP revocation; descendants inherit these
+deny-only filters. Canonical paths/Windows volume types reject remote vaults.
+Missing MCP privacy guards fail closed. Context injection uses the turn's retained
+filter before transcript writes. Documentation's obsolete Ollama-only provider
+paragraph was reconciled with code.
+
+Final verification: **966 passed, 11 skipped**, one upstream MCP SDK deprecation
+warning, in **140.25 seconds**. Four skips require unavailable Windows symlink
+privileges; seven existing opt-in real-Docker cases were not enabled in this run.
+Coverage across the three new memory/vault/tool modules is **90% aggregate**:
+layers 94%, vault 88%, knowledge tools 88% (not whole-project coverage). Tests cover
+restart/expiry, session isolation, exact approval/root import, API authentication,
+root replacement/hardlinks, secret suppression before events after revocation,
+scan/context bounds and stale memory projection across compaction.
+All **5 browser tests passed** in isolated headless Edge in **41.0 seconds**,
+including preferences, forgetting, explicit read-only connection/disconnection,
+plus existing provider/chat/terminal flows. A chat assertion initially failed
+despite the rendered message appearing in the snapshot; its locator now targets
+the message article and all journeys passed. Production frontend build, Ruff over
+source/tests, mypy over **157 source files** and diff whitespace checks passed.
+Independent read-only security/Python reviews found no remaining concrete blockers.
+
+Validation used temporary databases, conversations and real local Markdown fixture
+vaults. No user vault was selected/read, no Obsidian application/plugin automation
+was tested, and no hosted inference/model-quality claims are added. Semantic/vector
+retrieval, automatic factual promotion, vault writes and bidirectional sync remain
+unimplemented. Forget/expiry does not scrub historical chats, and arbitrary
+unstructured sensitive-data detection remains incomplete. No production database,
+credential files, provider settings or live vault configuration were changed; no
+commit/push was performed. Restart the updated app/backend and connect the chosen
+vault under Settings → Memory. See [MEMORY_AND_OBSIDIAN.md](MEMORY_AND_OBSIDIAN.md).
+
+---
+
+## Update - 2026-11-02: Terminal MCP with operator permissions
+
+Implemented an owned stdio terminal MCP, selectable under Settings → MCP tools.
+Operators choose read-only or writable workspace mounts, save disabled settings,
+then explicitly enable the server. The configured Docker backend and installed
+immutable Linux image are required; no host-terminal fallback or image download
+was added. Commands remain CRITICAL and require exact approval through the outer
+ToolRunner, privacy/scope checks and durable action reservation. A private signed,
+expiring, single-use receipt binds task/call/arguments across stdio. The server
+revalidates through its own ToolRunner before Docker execution. Session keys do not
+enter model schemas, settings or command-line arguments. Isolated Python startup
+prevents importing workspace shadow modules. Permission is reported to the model.
+
+The canonical terminal.execute identity survives reconnects and aliases; the new
+permission field is excluded from generic MCP target hashes so existing external
+server identities do not change. Result trust is captured per owned connection;
+configuration replacement cannot promote an external response or discard terminal
+cleanup uncertainty. String command output and trusted container cleanup status
+are preserved. Cancellation requests cleanup; transport/process interruption that
+cannot establish termination retains the normal reconciliation lock. General
+external MCP subprocesses retain their existing separate account trust boundary.
+
+Validation: full backend suite **941 passed, 10 skipped**, one upstream MCP SDK
+deprecation warning, in **183.71 seconds**. Three skips require Windows symlink
+privileges; five existing real-Docker and two new terminal real-Docker cases were
+not run without a responsive engine/image test configuration. Final targeted
+approval/MCP regressions **42 passed, 2 skipped**. Real stdio startup/unsigned-call
+rejection and malicious workspace import shadowing were exercised successfully.
+Unit coverage of the new terminal module measured **88%** (41 focused tests).
+All **4 browser tests passed** in isolated headless Edge, including terminal
+permission save and explicit enablement. Frontend build, Ruff over source/tests,
+mypy over **154 source files**, and diff whitespace checks passed. Independent
+read-only code/Python reviews found no remaining concrete blockers after fixes.
+
+Docker Desktop was stopped initially and was started for validation, but its Linux
+engine continued to time out. New real-engine read-only/write terminal execution
+was therefore **not validated locally** in this update. CI now includes these
+opt-in real-engine cases; that workflow was not executed on GitHub. No production
+database, credentials, provider settings or MCP configuration were changed. The
+feature is available after restarting the updated backend/desktop and configuring
+and enabling it; it was not silently enabled in the running app. No commit/push
+was performed. See [TERMINAL_MCP.md](TERMINAL_MCP.md) for setup, permission semantics
+and remaining container/shutdown limitations.
+
+---
+
+## Update - 2026-10-31: Provider integration and operational fixes
+
+Implemented the newly reproduced router/skill bugs and integrated provider features:
+
+- Provider updates atomically replace the registry; dispatched turns and children
+  retain their model/options snapshots. Skill descriptions and loads both use
+  bounded, handle-validated reads. An equal-clock FIFO scheduler regression now
+  uses a transactionally assigned, persisted enqueue order.
+- OpenAI-compatible Chat Completions supports automatic model-list discovery,
+  manual Refresh and manual IDs. Backend environment-variable references supply
+  credentials; values are not frontend settings. Hosted chat requires explicit
+  remote and personal-context consent. Transport pins DNS, verifies TLS, disables
+  redirects/proxies, bounds bodies and enforces total deadlines. The frontend clears
+  consent when an endpoint changes. Discovery checks listing, not model competence.
+- Native NDJSON/SSE text feeds an ephemeral unverified live draft; structured
+  actions/tool fragments remain buffered until completion. Privacy windows account
+  for encoded model/MCP credentials, retain deny-only guards after revocation and
+  suppress drafts when bounds are unavailable. Completed/cancelled requests cannot
+  publish late drafts. Configured fallback models recover from provider failures or
+  exhausted malformed-output repairs within shared budgets and existing scopes.
+- Approved exact user quotes can become unverified GLOBAL memory for future
+  conversations. Compaction prioritizes middle user decisions over routine chatter.
+  Optional SearXNG JSON search preserves queries and engine-ranked observed URLs;
+  the existing search path remains the default unless an endpoint is configured.
+- Settings exposes completion/usage/learning/checkpoint controls. Completion checks
+  additionally support file hashes and bounded JSON structure. Selected small text
+  files can be checkpointed and explicitly restored through normal tool approval,
+  Docker, private digest-bound stdin and post-restore verification. Protected paths
+  and Windows aliases are rejected. These are optimistic selected-file restores,
+  not arbitrary undo or a transaction excluding concurrent writers.
+- CI now defines actual Docker/browser checks and a manually triggered live-model
+  quality gate. Frontend development dependencies were patched to Vite 6.4.5 and
+  the audited source-map release; npm reported zero vulnerabilities afterward.
+
+Final verification: backend run **928 passed, 3 skipped**, one upstream MCP
+SDK deprecation warning, in **126.27 seconds**. The skips require Windows symlink
+privileges. The run included five real Docker tests: nonroot/read-only-root/capability
+and network denial, a started process timing out with cleanup, bounded output,
+successful selected-file restore and refusal of a newer conflicting edit. Earlier
+cold-start/cleanup failures led to bounded startup and idempotent cleanup fixes;
+uncertain cleanup still fails closed. A real loopback HTTP test verified model
+discovery, native-call parsing and streamed text using synthetic credentials.
+Focused coverage: **66 passed, 1 skipped**, **82% aggregate statement coverage**
+across compatible provider/checkpoints/context/router/container/skill modules;
+the two new provider/checkpoint modules each measured 82%. This is not whole-project
+coverage. Independent code/Python reviews reported no remaining concrete blockers.
+
+Browser checks: **3 passed** in isolated headless Edge, covering discovery/manual
+IDs, listing failure and both sides of normal chat. The production frontend build,
+Ruff across source/tests, mypy across all **153 source files**, and diff whitespace
+checks passed. Npm dependency audit reported **zero vulnerabilities** after the
+development-server updates. A Windows source-encoding defect exposed by the broad
+scan was corrected to UTF-8 before the final passing run.
+
+The local Qwen JSON smoke run still passed **0/3** clock/recovery/research cases;
+an additional installed Granite native-tool run also passed **0/3**. The model/protocol
+configurations differ; these are observed failure reports, not a controlled timing
+comparison. The runtime rejected bad arguments instead of executing them, but
+local model task quality remains unestablished. Automatic recovery and new provider
+options do not turn those scores into successes. No hosted paid API, live SearXNG
+deployment or successful public-web
+end-to-end task has been validated in this update. CI workflow files were added,
+not executed on GitHub. No production database/credential file or selected app model
+was changed, and no commit/push was performed. See
+[PROVIDER_CONFIGURATION.md](PROVIDER_CONFIGURATION.md) for setup and exact limits.
+
+---
+
+## Update - 2026-10-31: Inference control and architecture integration
+
+Implemented the review's concrete runtime gaps: a shared inference service with
+content-free durable stage telemetry, complete-envelope context preflight and
+calibration, root-owned finishing request/token/time headroom, compact JSON
+guidance with unchanged runtime validation, bounded malformed-output repairs and
+tool-free recovery after intermediate inference timeout. Query repair now runs
+only for malformed/meta/unsupported-date proposals rather than every search.
+
+Fresh trusted reads have runtime-owned durable identities and current authorization;
+unknown observations still block refresh. A regression exposed a concurrent write
+reservation race, now fixed with a cross-connection atomic claim. Scoped skills,
+conversation/memory recall, child continuation with persisted ceilings and backend
+inheritance, operator file-completion criteria and opt-in usage feedback are wired
+into production. Root API/library paths reject child promotion. File checks use
+bounded handle-validated snapshots on Windows/Linux.
+
+Arbitrary terminal/Git execution now fails closed under the process supervisor.
+An explicitly configured local Docker provider uses an installed immutable image,
+workspace-only mount (read-only for Git), nonroot/capability/seccomp/network controls,
+bounded output and named-container cleanup with honest uncertainty. Local MCP
+servers remain outside that container boundary. No production model settings or
+credentials were changed.
+
+Canonical full-schema validation now also applies to built-ins before authorization,
+including nested constraints and unknown-field rejection. Unsupported references,
+regex rules, legacy dependencies, alternate dialects and malformed legacy type
+strings fail closed; ordinary property names remain supported. Zero-day memory
+retention now expires exactly at creation. Legacy Windows tests use spawn-safe
+fixtures and causal event ordering; terminal handler unit tests explicitly use a
+trusted test harness, separate from production isolation checks.
+
+Final verification (2026-10-31): **878 passed, 3 skipped**, one upstream MCP SDK
+deprecation warning, in 129.94 seconds. The three skips require unavailable Windows
+symlink privileges. Ruff across source/tests, mypy across all
+151 source files, and `git diff --check` passed. Scoped coverage checks: **124
+passed, 1 skipped**, **89% aggregate statement coverage across the seven new core
+modules** (not whole-project coverage; Docker provider 78%). The development extra
+now includes coverage tooling. Independent code/Python reviews found no remaining
+concrete blockers. Runs used dedicated temporary databases/workspaces; an earlier
+managed-temp permission failure was resolved with a dedicated writable test root.
+
+A live synthetic research case completed with observed-source citation and evidence
+review (96.61 seconds); this was not a public-web quality test or a causal performance
+comparison. A later local `qwen3.5:0.8b` smoke run passed **0/3** clock/recovery/research
+checks: date formatting, fictional-fixture refusal and invalid tool selection still
+failed. That run preceded final canonical schema tightening; live model quality was
+not revalidated afterward. The architecture prevents invalid execution and bounds
+failure; reliable model reasoning is not established. No successful live public-web
+end-to-end run was demonstrated in this change. Docker CLI exists but its local
+Linux engine was unavailable, so real container confinement has not been validated.
+Hosted providers, monetary budgets, token streaming, general specialist teams and
+general semantic completion verification remain roadmap work. No commit/push was
+performed and existing unrelated desktop changes were preserved.
+See [RUNTIME_INFERENCE.md](RUNTIME_INFERENCE.md) and the
+[boundary decision](ADR/0001-inference-and-observation-boundaries.md).
+
+---
+
+## Update - 2026-10-30: Research drift, repeated calls and source handling
+
+The reported conversation drifted from an IPO-valuation task into stock-price
+assumptions, guessed local documents and repeated ledger-blocked reads. The new
+conversation path had bypassed the existing task-grounded query formulator; every
+proposed search now uses that bounded typed step again before final validation and
+approval. Whether search is needed is still the agent's decision. The adapter
+preserves actual query text, including quotes/short names, instead of stripping
+tokens. DuckDuckGo tracking links are unwrapped without fetching them, snippets
+stop at their real HTML boundary, and malformed/private/credential URLs are skipped.
+
+Additional runtime changes:
+
+- Default main-agent local filesystem/git/terminal tools require catalog discovery
+  before exposure. Legitimate file tasks still work; path confinement is unchanged.
+- Successful built-in read observations are reused with an explicit not-fresh
+  label, without replaying execution or approvals. Other repeated actions are not
+  executed. Cached messages reference the original transcript record instead of
+  duplicating its payload; historical source loading preserves the original root
+  observation timestamp. Local snapshots are invalidated after later non-read work.
+- Three consecutive failed/repeated/unchanged observations force tool-free
+  synthesis. The last round is also reserved for synthesis. Uncertain work blocks
+  later calls in the same batch; only two delegates may start in parallel.
+  Reordered/subset research results count progress by individual URL/content/type,
+  not by their grouping. Runtime round/time metadata follows history instead of
+  changing the system prefix on every model request.
+- Tool-call narration is excluded from new transcripts/model context rather than
+  presenting speculative listing/price/document claims as established facts.
+  Final answer review now receives the original task, date, evidence types and
+  retrieval errors. Optional web failures need not discard a supported qualified
+  answer; mutation failures and termination uncertainty remain failures.
+- Sources distinguish snippets, news headlines and fetched page text. News-index
+  links are labeled unreadable references rather than placeholders. Fetched text
+  is retained over older snippets. Compact complete-JSON observations use short
+  handles that expand to actual observed URLs before approval/final citations;
+  full original URLs/content stay in the transcript. This reduces opaque-URL
+  context pressure without inventing sources or bypassing policy.
+- Fetch errors distinguish certificate verification and HTTP status/access from
+  generic availability errors. TLS verification, DNS pinning, public-only targets,
+  proxy disabling and redirect rejection remain enforced. Deadline expiry is
+  reported separately from an operator cancellation request.
+
+Verification:
+
+- Final selected query/loop/evidence/search/fetch/stack/transport/Ollama/desktop API
+  regressions: **115 passed**, including the final cache-record and original
+  timestamp assertions. Ruff and targeted mypy (seven changed runtime/research/
+  persistence files) passed. These include unchanged replay boundaries, unknown-work batch
+  stopping, post-mutation cache invalidation, source-quality retention, legitimate
+  catalog/file use, task-grounded query correction, reference expansion before
+  authorization and citation validation (including URL parentheses).
+- Historical citations use the same sanitized evidence set as fresh citations,
+  including review and timestamps; a follow-up cannot bypass checks by skipping
+  new retrieval. Cached observations preserve their original observation time.
+  JSON answer citations use primary/optional-secondary scalar observed-ID choices,
+  with duplicate rendering handled
+  by the runtime rather than a decoder uniqueness constraint. A small formatting
+  request with that constraint timed out at 20 seconds; the simplified array and
+  scalar probes completed in about six seconds. This is a formatting diagnostic,
+  not proof of successful research or a general speed benchmark.
+- Broader run before the final query/reference integration: **797 passed,
+  20 failed, 2 skipped**. Failures remain in legacy planner expectations, Windows
+  process/spawn tests, MCP fixture cleanup, memory retention and DAG/scheduler
+  timing. The whole suite is not declared green. The detailed report is retained
+  as a task artifact; no production database/credentials were used by live checks.
+- Live public query `Claude IPO valuation` returned five relevant news-headline
+  references; DuckDuckGo still presented a challenge in this environment. A direct
+  Anthropic news-page fetch failed on an expired TLS certificate; it was not
+  retried insecurely. An additional Bing RSS diagnostic timed out, so no unproven
+  fallback was added.
+- A live small query-formulation call using local `qwen3.5:0.8b` converted the
+  incorrect proposed stock-price query to `What is the IPO valuation of Claude AI?`
+  from the original lower-case user request. Full-turn live trials with
+  `qwen3.5:0.8b` and the already-installed `granite4.1:3b-q3_K_S` still reached their
+  180-second test deadlines after relevant searches, with zero local-file calls.
+  A final Qwen trial with a 480-second turn budget also failed after two relevant
+  searches/ten returned sources, without any local-file calls. An installed
+  Dolphin trial hit the saved per-request timeout. No successful full research
+  answer was produced by these trials.
+  The final research answer is therefore **not validated as successful**. Neither
+  a good query nor passing mocked regressions proves end-to-end answer quality.
+  Saved model settings were not changed. Whole-source mypy still reports four
+  legacy errors in planner and Windows sandbox code; the complete checks are not
+  green.
+
+See [CONVERSATION_RUNTIME.md](CONVERSATION_RUNTIME.md) for precise cache/reference
+and progress contracts. Restart the backend to load these changes; historical
+messages remain audit data. No claim of verified financial facts or general model
+accuracy follows from source retrieval or a model-based review.
+
+---
+
+## Update - 2026-10-29: Durable conversation agent architecture
+
+The production desktop path now uses ConversationAgent rather than a mandatory
+whole-task JSON plan. It repeatedly reasons over durable user/assistant/tool
+messages, executes proposals only through ToolRunner, and feeds results back into
+the next decision. Native tool history and a constrained one-action JSON fallback
+are implemented; malformed/truncated proposals execute nothing. Automatic mode
+can switch once to JSON after native-tool rejection/malformed output or HTTP 500.
+
+Implemented alongside this change:
+
+- Schema-4 persistent sessions and complete chat transcripts, atomic serialized
+  turns, legacy prompt/reply import, restart reconciliation without side-effect
+  replay, expandable tool observations and Stop/reconciliation controls.
+- Real model-driven scoped child loops with shared approvals/replay ledger,
+  parent deadlines/cancellation, depth/round limits and two-child delegate batches.
+- Model-directed iterative search, bounded public page fetching, source domains,
+  cited answer review, workspace file-property verification receipts and honest
+  evidence labels instead of unconditional verification success.
+- Context reservations, observation excerpts/history retrieval, settled-history
+  compaction, separate local subagent/review model settings and evaluation CLI.
+- Pre-transcript privacy checks, independent failed-action tracking, and structured
+  child/tool uncertainty that locks the conversation until operator inspection.
+  Desktop startup compatibility now requires the conversation API too.
+
+Verification against the working change:
+
+- Final focused selection: **117 passed** across conversation, production stack,
+  Ollama, fetch, persistence, hardening, packaging, desktop API and deadline tests.
+  This includes real authenticated two-turn HTTP round trips, schema-reference
+  rebasing, protocol fallback, child reasoning, cancellation/restart locks, privacy,
+  context pairing, separate review routing and persisted artifact receipts.
+- Ruff over `src tests`, mypy over 14 changed boundary/model/runtime files, the
+  desktop production build, `cargo check --offline` and diff whitespace checks
+  passed. Whole-source mypy still has seven errors in legacy query/planner,
+  web-search inference and Windows sandbox typing; it is not green.
+- Broader suite before the last small protocol/receipt regressions: **776 passed,
+  20 failed, 2 skipped**. Failures cover legacy planner expectations, Windows
+  spawn/process tests, memory retention and DAG/scheduler timing. One Git fixture
+  also fails because the isolated test folder was inside this repository. A retry
+  using the shared Windows pytest folder failed during setup with access denied;
+  the project-owned-folder results supersede that run. The complete suite is not
+  declared green and those subsystems have not all been repaired by this refactor.
+- Live `qwen3.5:0.8b` synthetic golden evaluation: **4/5 in JSON mode**, versus
+  **1/5 in automatic/native mode**. JSON passed clock use, remembering a name,
+  follow-up recall and tool-result use. The recovery case returned the right code
+  but skipped the requested failing first call, so the evaluation correctly failed
+  it. Automatic/native output remains unreliable with this model even when
+  request-level fallback works. Reports are under `docs/evaluations/`; use JSON
+  mode with this tested model and evaluate other models separately.
+- Interactive browser verification was **not available**: the computer/browser
+  tool failed to initialize. The desktop compiled and HTTP integration was tested;
+  the new UI was not visually certified. Live public search/fetch, community MCP
+  software and hosted providers were not exercised in this change.
+
+Limits: message polling rather than token streaming; approximate context token
+counting; model evidence review is not independent factual proof; file checks are
+narrow rather than general semantic outcome verification; local Ollama settings
+only; no broad autonomous specialist team or full OS sandbox. Legacy SingleAgent,
+DAG and multi-agent workflow APIs remain available with their older contracts.
+See [CONVERSATION_RUNTIME.md](CONVERSATION_RUNTIME.md) for interfaces and remaining
+work. Rebuild/restart the desktop and backend to load the new runtime and routes.
+
+---
+
 ## Update - 2026-10-28: Centered chat and runtime MCP host
 
 Responses and the composer now share one centered column inside the area beside the sidebar. An isolated browser preview measured identical left edges (405 px) and widths (740 px) at a 1280-pixel viewport, and community preset configuration/save/review was checked in the UI without launching community software.

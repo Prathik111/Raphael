@@ -23,6 +23,16 @@ from ai_ecosystem.tools import (
 )
 
 
+class TrustedHandlerUnitHarness:
+    """Exercise fixture argv handlers only; this is not an isolation provider.
+
+    Production refusal and container controls have separate regressions in
+    test_container_sandbox. Commands here are authored by this test, not a model.
+    """
+    def run(self, tool, handler, arguments, profile, timeout_s, cancel_token=None):
+        return handler({**arguments, "timeout_s": min(timeout_s, arguments.get("timeout_s", timeout_s))})
+
+
 @pytest.fixture()
 def registry(tmp_path):
     reg = ToolRegistry()
@@ -95,7 +105,7 @@ def _git_repo(path):
 def test_git_status_and_diff(registry, tmp_path):
     _git_repo(tmp_path)
     (tmp_path / "f.txt").write_text("x")
-    runner = ToolRunner(registry, GrantAllAuthorizer())
+    runner = ToolRunner(registry, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
     status = runner.run(registry.build_call("t", "git.status", {"cwd": str(tmp_path)}))
     assert status.success and "f.txt" in status.output
     diff = runner.run(registry.build_call("t", "git.diff", {"cwd": str(tmp_path)}))
@@ -103,13 +113,13 @@ def test_git_status_and_diff(registry, tmp_path):
 
 
 def test_git_outside_repo_fails(registry, tmp_path):
-    runner = ToolRunner(registry, GrantAllAuthorizer())
+    runner = ToolRunner(registry, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
     result = runner.run(registry.build_call("t", "git.status", {"cwd": str(tmp_path)}))
     assert result.success is False
 
 
 def test_terminal_executes_argv(registry):
-    runner = ToolRunner(registry, GrantAllAuthorizer())
+    runner = ToolRunner(registry, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
     result = runner.run(
         registry.build_call(
             "t",
@@ -129,7 +139,7 @@ def test_terminal_rejects_string_command(registry):
 
 
 def test_terminal_shell_metachars_are_literal(registry):
-    runner = ToolRunner(registry, GrantAllAuthorizer())
+    runner = ToolRunner(registry, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
     result = runner.run(
         registry.build_call(
             "t",
@@ -141,7 +151,7 @@ def test_terminal_shell_metachars_are_literal(registry):
 
 
 def test_terminal_timeout(registry):
-    runner = ToolRunner(registry, GrantAllAuthorizer())
+    runner = ToolRunner(registry, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
     tool = registry.get("terminal.execute")
     tool.timeout_s = 0.2
     call = registry.build_call(
@@ -160,7 +170,7 @@ def test_terminal_cwd_jailed_to_root(tmp_path):
     reg = ToolRegistry()
     for tool, handler in rooted(tmp_path):
         reg.register(tool, handler)
-    runner = ToolRunner(reg, GrantAllAuthorizer())
+    runner = ToolRunner(reg, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
     outside = str(tmp_path.parent)
 
     def run(cwd):
@@ -183,7 +193,7 @@ def test_terminal_relative_cwd_resolves_under_root(tmp_path):
     reg = ToolRegistry()
     for tool, handler in rooted(tmp_path):
         reg.register(tool, handler)
-    runner = ToolRunner(reg, GrantAllAuthorizer())
+    runner = ToolRunner(reg, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
     result = runner.run(
         reg.build_call(
             "t", "terminal.execute", {"command": [sys.executable, "-c", "print('hi')"], "cwd": "."}
@@ -201,7 +211,7 @@ def test_terminal_env_scrubs_credentials(tmp_path, monkeypatch):
     reg = ToolRegistry()
     for tool, handler in rooted(tmp_path):
         reg.register(tool, handler)
-    runner = ToolRunner(reg, GrantAllAuthorizer())
+    runner = ToolRunner(reg, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
     result = runner.run(
         reg.build_call(
             "t",
@@ -230,7 +240,7 @@ def test_terminal_truncation_marked():
         reg = ToolRegistry()
         for tool, handler in terminal.terminal_tools():
             reg.register(tool, handler)
-        runner = ToolRunner(reg, GrantAllAuthorizer())
+        runner = ToolRunner(reg, GrantAllAuthorizer(), sandbox=TrustedHandlerUnitHarness())
         result = runner.run(
             reg.build_call(
                 "t", "terminal.execute", {"command": [sys.executable, "-c", "print('x' * 100)"]}

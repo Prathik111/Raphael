@@ -4,6 +4,7 @@
 
 
 /* Settings: provider, endpoint and generation controls */
+.tool-observation{margin:8px 0 12px;padding:8px 12px;border:1px solid rgba(143,220,255,.12);border-radius:10px;color:rgba(210,235,250,.65);font-size:11px;overflow-wrap:anywhere}.tool-observation summary{cursor:pointer}.tool-observation pre{max-height:260px;overflow:auto;white-space:pre-wrap;font-size:10px}.conversation-thread{scroll-behavior:smooth}
 .settings-panel {
   width: min(660px, calc(100vw - 32px));
   max-height: min(90vh, 940px);

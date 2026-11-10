@@ -1,4 +1,4 @@
-"""Git inspection tools (read-only; fixed argv, never a shell)."""
+"""Git inspection contracts; repository config can execute code, so isolation is required."""
 
 from __future__ import annotations
 
@@ -104,28 +104,36 @@ def git_tools(root: object = None) -> list[tuple[Tool, ToolHandler]]:
         (
             Tool(
                 name="git.status",
+                observation_only=True,
+                requires_sandbox=True,
+                sandbox_profile="terminal",
+                requires_approval=True,
                 description="Show short git status for a repository.",
-                input_schema={
+                input_schema={"additionalProperties": False,
                     "required": ["cwd"],
                     "properties": {"cwd": "string", "timeout_s": "number"},
                 },
                 risk_level=RiskLevel.LOW,
                 timeout_s=CONTRACT_TIMEOUT_S,
-                capabilities=["read-only"],
+                capabilities=["read-only", "subprocess", "arbitrary-code-execution"],
             ),
             partial(_status, root=root),
         ),
         (
             Tool(
                 name="git.diff",
+                observation_only=True,
+                requires_sandbox=True,
+                sandbox_profile="terminal",
+                requires_approval=True,
                 description="Show git diff stat for a repository.",
-                input_schema={
+                input_schema={"additionalProperties": False,
                     "required": ["cwd"],
                     "properties": {"cwd": "string", "timeout_s": "number"},
                 },
                 risk_level=RiskLevel.LOW,
                 timeout_s=CONTRACT_TIMEOUT_S,
-                capabilities=["read-only"],
+                capabilities=["read-only", "subprocess", "arbitrary-code-execution"],
             ),
             partial(_diff, root=root),
         ),

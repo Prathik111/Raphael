@@ -170,7 +170,7 @@ def _terminate_process(process: mp.Process) -> None:
         return
     if os.name == "posix":
         try:
-            os.killpg(pid, 9)
+            os.killpg(pid, 9)  # type: ignore[attr-defined]  # POSIX-only API, guarded above.
         except (ProcessLookupError, PermissionError, OSError):
             process.kill()
     else:
@@ -345,6 +345,8 @@ class LocalSandboxProvider(SandboxProvider):
         timeout_s: float,
         cancel_token: Any = None,
     ) -> ToolResult:
+        if "arbitrary-code-execution" in tool.capabilities:
+            return ToolResult(success=False, error="Arbitrary commands require filesystem isolation; configure the container backend. Process supervision alone is insufficient.")
         if profile.max_processes < 1:
             raise ToolExecutionError(tool.name, "sandbox max_processes must be at least 1")
         if profile.max_disk_mb:
@@ -364,7 +366,7 @@ class LocalSandboxProvider(SandboxProvider):
             clean_env = _scrubbed_env(allowed=profile.allowed_env)
             process = cast(
                 mp.Process,
-                ctx.Process(
+                ctx.Process(  # type: ignore[attr-defined]  # Concrete multiprocessing contexts expose Process.
                     target=_worker,
                     args=(handler, dict(arguments), profile, clean_env, result_queue, start_event),
                 ),

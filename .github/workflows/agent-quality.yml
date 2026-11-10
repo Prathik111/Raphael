@@ -1,0 +1,38 @@
+name: Live agent quality gate
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Local Ollama model to evaluate (downloads only on this test runner)
+        required: true
+        default: "qwen3.5:0.8b"
+permissions:
+  contents: read
+jobs:
+  live-agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MODEL_UNDER_TEST: ${{ inputs.model }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[dev]"
+      - name: Start isolated local model service
+        run: |
+          docker run --detach --name eval-ollama --publish 127.0.0.1:11434:11434 ollama/ollama
+          for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:11434/api/tags && break || sleep 1; done
+          docker exec eval-ollama ollama pull "$MODEL_UNDER_TEST"
+      - name: Require every synthetic agent task to pass
+        run: python -m ai_ecosystem.bench.agent_eval --model "$MODEL_UNDER_TEST" --timeout 120 --output agent-quality.json
+      - name: Retain observed scores and failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-quality
+          path: agent-quality.json
+      - name: Remove test service
+        if: always()
+        run: docker rm --force eval-ollama

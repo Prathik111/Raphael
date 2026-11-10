@@ -2,6 +2,20 @@
 
 ## Snapshot
 
+Current desktop composition on main uses the durable ConversationAgent loop,
+not the legacy whole-task planner/DAG path shown below. See
+[RUNTIME_INFERENCE.md](RUNTIME_INFERENCE.md) for schema-5 inference budgets,
+observation identities, continued children, skills and isolated execution, and
+[CONVERSATION_RUNTIME.md](CONVERSATION_RUNTIME.md) and the latest CURRENT_STATUS
+entry for implemented contracts, evaluation results and limits. The branch/PR
+identifiers in this snapshot are historical.
+Current Ollama/OpenAI-compatible discovery, privacy consent, live drafts and
+selected-file restore are documented in [PROVIDER_CONFIGURATION.md](PROVIDER_CONFIGURATION.md).
+The bundled stdio [terminal MCP](TERMINAL_MCP.md) adds operator-selected workspace
+mount permissions and exact signed per-command approvals before Docker execution.
+Short/long-term [memory and read-only Obsidian](MEMORY_AND_OBSIDIAN.md) are integrated
+with production context, scoped tools, authenticated controls and desktop Settings.
+
 - Repository: `Prathik111/Raphael`
 - Branch documented here: `fix/hardened-security-v2`
 - Snapshot commit: `ed21a2da771860b3ee586a3b5692c393a3db0f78`

@@ -25,6 +25,46 @@ Model proposal
 
 No stage may be skipped for convenience.
 
+The built-in terminal MCP additionally requires an exact, expiring single-use
+runtime-signed receipt on the owned stdio channel. It repeats validation and
+ToolRunner authorization before Docker execution, uses isolated Python startup,
+and preserves connection-owned result trust after configuration replacement.
+Workspace read-only/write permissions are host-owned mounts; enabling never grants
+blanket command execution. See [TERMINAL_MCP.md](TERMINAL_MCP.md).
+
+The 2026-10-31 boundaries are specified in [RUNTIME_INFERENCE.md](RUNTIME_INFERENCE.md).
+Inference journals contain hashes/counters/status, not prompt or response copies.
+Fresh reads require host-owned observation metadata and new authorization, while
+MCP/mutations retain replay reservation. Child scope ceilings also apply at root
+entry points. Operator criteria cannot launch commands, and bounded file snapshots
+check opened handles rather than relying on a pre-read stat. Process supervision
+now refuses arbitrary-code tools; terminal/Git require explicit local container
+isolation. A real engine test remains necessary before any OS-confinement claim.
+
+Canonical built-in and MCP argument validation enforces nested constraints and
+closed objects before authorization. The supported schema subset rejects references,
+regex rules, legacy dependencies and dialect overrides; property names are distinct
+from schema keywords. Unsupported schemas fail closed instead of fetching a remote
+reference or running an unbounded regular expression in the authorization path.
+
+Production chat uses an iterative conversation loop rather than requiring a full
+plan, but retains the same tool boundary. Tool arguments are privacy-checked
+before transcript persistence; unknown/out-of-scope calls are redacted. Configured
+MCP credential guards apply across proposed tool names, not only MCP calls.
+ToolResult carries trusted termination uncertainty, including child results;
+unknown work locks the conversation until explicit operator inspection. Restart
+does not replay pending actions. Public page fetching pins validated public DNS
+destinations, disables redirects/proxies and bounds content. These controls do not
+create an OS sandbox or guarantee detection of all private data. See
+[CONVERSATION_RUNTIME.md](CONVERSATION_RUNTIME.md) for the complete limits.
+
+Turn-local read reuse never re-executes an action or reuses an authorization to
+start new work. Current scope/privacy checks precede reuse; local observations are
+invalidated after later non-read work. Uncertain results prevent subsequent calls
+in the same sequential batch. Query formulation occurs before final tool approval
+and after privacy preflight; approvals bind the formed arguments. Public fetch TLS
+failures remain closed and are reported separately from redirect/access failures.
+
 ## Capability risk
 
 Risk is derived from what an operation can do, its arguments/target/scope and policy context. Do not reduce risk to a string match on the tool name or command text. New capabilities must receive an explicit risk treatment.
@@ -58,13 +98,46 @@ apply to metadata, argument egress and returned output. See `MCP.md`; local MCP
 servers run with account access and are not a completed OS sandbox boundary.
 
 ### Memory boundary
+
+The operator may enable automatic capture of allowlisted standalone preferences
+and technical facts independently.
+The runtime checks the current root user's message and credential guards before
+writing an unverified record. It applies deterministic rules to admitted turns.
+Model output, child turns, working notes, and vault content cannot use this path.
+Other proposed long-term writes retain normal exact-action approval.
+
+Working notes have host-derived conversation scope and bounded expiry. They cannot
+be promoted automatically to global facts. User quotes outside the allowlist and
+selected Obsidian note excerpts need normal approval before long-term storage.
+Those records remain unverified.
+Native vault access is read-only, root/configuration identity bound, handle-checked
+and hidden/configuration/hardlink restricted. Retained invoking-turn privacy guards
+apply before knowledge output events and survive provider/MCP changes. Runtime
+memory projections refresh each turn and are excluded from compaction summaries;
+forgetting does not erase historical chat/summary data. See MEMORY_AND_OBSIDIAN.md.
 Memory can be poisoned. A `verified` field supplied by the memory producer is not an authoritative verification receipt. Promotion requires independent verification/receipt semantics.
 
 ### Data boundary
 Data classes are centralized. Sensitive/secret information must not be sent to a model/provider or remote worker unless the applicable egress policy explicitly permits it.
 
 ### Desktop model configuration
-Provider settings and installed-model discovery use the authenticated runtime API. The currently selectable Ollama provider is local-only: endpoint validation accepts localhost/loopback addresses, and native provider requests disable redirects and environment proxies. LAN or hosted endpoints need an explicit egress/profile design before being exposed as selectable providers. Provider settings and model output do not change tool authorization.
+Provider settings and model discovery use the authenticated runtime API. Native
+Ollama remains loopback-only. OpenAI-compatible providers accept loopback HTTP or
+HTTPS; hosted requests require explicit destination consent, and hosted conversation
+generation conservatively requires personal-context consent. Provider profiles do
+not admit explicitly SENSITIVE/SECRET requests remotely. Classification and
+credential detection are defensive; arbitrary unstructured sensitive content is not
+universally recognized. Compatible transport pins DNS, verifies TLS, disables
+redirects/proxies and enforces total deadlines. Credentials come from named backend
+environment variables and are not settings values. Provider updates/snapshots do
+not change authorization. See PROVIDER_CONFIGURATION.md for exact limitations.
+
+Live drafts retain deny-only credential guards after MCP revocation and buffer
+recognized encoded credential lengths. Tool arguments remain buffered until full
+validation. Missing privacy bounds suppress drafts, and abandoned callbacks cannot
+publish. Drafts are ephemeral and unverified. Checkpoint restores use private stdin
+bound to the exact approved action digest, normal ToolRunner policy and Docker;
+they do not add a host write/execute bypass or a full transaction over other writers.
 
 ### Remote boundary
 Remote APIs and nodes must use authenticated, appropriately secure transport. A remote bind must not silently fall back to plaintext HTTP.

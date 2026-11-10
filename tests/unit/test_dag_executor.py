@@ -112,8 +112,9 @@ def test_fan_in_waits_for_all_branches():
     arguments = {"b": {"v": "b"}, "c": {"v": "c"}, "d": {"v": "d"}}
     result = executor.execute("t", plan, arguments=arguments)
     assert result.status is OverallStatus.COMPLETED
-    starts = {name: ts for kind, name, ts in log if kind == "start"}
-    ends = {name: ts for kind, name, ts in log if kind == "end"}
+    # The lock records a total event order even when clock ticks are identical.
+    starts = {name: index for index, (kind, name, _) in enumerate(log) if kind == "start"}
+    ends = {name: index for index, (kind, name, _) in enumerate(log) if kind == "end"}
     assert starts["d"] > max(ends["b"], ends["c"])
 
 

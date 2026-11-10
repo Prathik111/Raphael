@@ -1,6 +1,56 @@
 # Execution Model
 
-## Canonical execution lifecycle
+## Production conversation lifecycle
+
+Each turn refreshes bounded recent/working/saved-memory context. Working notes
+persist per conversation until expiry/clear; model notes cannot create global
+facts. Runtime memory projection records are excluded from durable compaction
+summaries. Vault read/search/import use registered scoped tools; only approved
+exact excerpts become unverified long-term snapshots. Operator configuration
+never authorizes model-selected roots. See MEMORY_AND_OBSIDIAN.md.
+
+The optional built-in terminal MCP uses the same exact approval and durable
+`terminal.execute` identity as direct argv execution. Its owned stdio server
+verifies a private signed receipt and invokes Docker through ToolRunner with a
+read-only or writable workspace mount. Transport/cleanup uncertainty retains the
+normal conversation lock. See [TERMINAL_MCP.md](TERMINAL_MCP.md) for setup and limits.
+
+The desktop now uses `goal + durable transcript -> next model action -> schema /
+privacy / authorization / approval -> ToolRunner + durable ledger -> observed
+result -> next model action -> evidence review / answer`. The model can refine
+its approach after each result; it does not generate a mandatory whole-task DAG.
+See [CONVERSATION_RUNTIME.md](CONVERSATION_RUNTIME.md) for limits, tool protocols,
+child scope, context management, receipt labels and API contracts.
+
+Tool uncertainty is structured and propagates from descendant to parent. A failed
+or interrupted turn with uncertain work stays locked until explicit operator
+reconciliation. Startup never automatically retries its side effects. A successful
+call to another target cannot hide a failed action. Transcript writes precede
+execution, but private/out-of-scope tool arguments are redacted before recording.
+Repeated read requests reuse explicitly dated-in-context observations rather than
+re-executing ledger-reserved actions. No-progress detection reserves tool-free
+synthesis, and uncertainty blocks later calls within the same batch. These are
+orchestration controls; they grant no tool permission. Search queries now retain
+the legacy bounded, task-grounded formulation step on the conversation path.
+
+The production inference/request/observation contracts are further specified in
+[RUNTIME_INFERENCE.md](RUNTIME_INFERENCE.md). Model stages share parent/child
+resource accounting with root-only finishing headroom. Fresh trusted observations
+are distinct from side-effect replay; new reads reauthorize, uncertain reads do not
+automatically retry. Write reservation is atomic across DB connections. Optional
+operator artifact criteria must pass before success. Arbitrary command and Git
+inspection execution require an explicitly configured isolated container; process
+supervision is not accepted as a filesystem boundary.
+
+Provider settings update atomically and each turn/descendant keeps a snapshot.
+Generation can show an ephemeral unverified draft; partial tool calls never run.
+Selected-file checkpoints are explicit task inputs. Restore creates a separate
+operator task, requires ordinary terminal approval, uses the configured container,
+checks the sealed content hash and verifies restored bytes before completion.
+Late/uncertain restore work retains the conversation lock. This does not undo an
+arbitrary command or establish isolation from concurrent external writers.
+
+## Legacy plan/DAG execution lifecycle
 
 ```text
 Goal

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import json
 from pydantic import BaseModel, Field
 
 from ai_ecosystem.core.errors.exceptions import ModelError, NoSuitableModelError
@@ -27,6 +29,7 @@ class ProviderProfile(BaseModel):
 
 
 class RoutingRequirements(BaseModel):
+    provider_id: str | None = None
     privacy: str = "any"
     data_classification: DataClass = DataClass.INTERNAL
     min_context: int = 0
@@ -38,22 +41,45 @@ class ModelRouter:
     """Select/fail over providers without bypassing privacy constraints."""
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._providers: dict[str, ModelProvider] = {}
         self._profiles: dict[str, ProviderProfile] = {}
 
     def clear(self) -> None:
         """Remove configured providers before an explicit provider switch."""
-        self._providers.clear()
-        self._profiles.clear()
+        self.replace([])
+
+    def replace(self, entries: list[tuple[ModelProvider, ProviderProfile]]) -> None:
+        providers = {p.provider_id: p for p, _ in entries}
+        profiles = {p.provider_id: profile.model_copy(deep=True, update={"provider_id": p.provider_id}) for p, profile in entries}
+        with self._lock:
+            self._providers, self._profiles = providers, profiles
+
+    def snapshot(self) -> ModelRouter:
+        snapshot = ModelRouter()
+        with self._lock:
+            snapshot.replace([(p, self._profiles[pid]) for pid, p in self._providers.items()])
+        return snapshot
+
+    def contains_credential(self, text: str) -> bool:
+        with self._lock:
+            providers = list(self._providers.values())
+        return any(getattr(p, "contains_credential", lambda _: False)(text) for p in providers)
+
+    def credential_window(self) -> int:
+        with self._lock:
+            values = [getattr(p, "_credential", "") for p in self._providers.values()]
+        return max([512, *[max(len(value), len(json.dumps(value)), len(json.dumps(value, ensure_ascii=False))) for value in values]])
 
     def register(self, provider: ModelProvider, profile: ProviderProfile) -> None:
         # The provider object is the authoritative identity. Normalize the
         # profile to it rather than rejecting stale metadata during a provider
         # switch or test/restore path.
-        self._providers[provider.provider_id] = provider
-        self._profiles[provider.provider_id] = profile.model_copy(
-            update={"provider_id": provider.provider_id}
-        )
+        with self._lock:
+            self._providers[provider.provider_id] = provider
+            self._profiles[provider.provider_id] = profile.model_copy(
+                deep=True, update={"provider_id": provider.provider_id}
+            )
 
     @staticmethod
     def _privacy_allowed(profile: ProviderProfile, requirements: RoutingRequirements) -> bool:
@@ -72,8 +98,11 @@ class ModelRouter:
 
     def candidates(self, requirements: RoutingRequirements) -> list[ModelProvider]:
         ranked: list[tuple[float, int, str, ModelProvider]] = []
-        for pid, provider in self._providers.items():
-            profile = self._profiles.get(pid, ProviderProfile(provider_id=pid))
+        with self._lock:
+            entries = [(pid, p, self._profiles[pid]) for pid, p in self._providers.items()]
+        for pid, provider, profile in entries:
+            if requirements.provider_id is not None and pid != requirements.provider_id:
+                continue
             if not self._privacy_allowed(profile, requirements):
                 continue
             caps = provider.capabilities

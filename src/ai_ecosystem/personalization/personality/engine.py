@@ -15,7 +15,7 @@ from ai_ecosystem.core.events.bus import Event, EventBus
 from ai_ecosystem.core.models.base import Entity
 from ai_ecosystem.core.models.domain import Memory
 from ai_ecosystem.core.models.enums import EventType, MemoryScope, MemoryType
-from ai_ecosystem.personalization.memory.store import MemoryStore
+from ai_ecosystem.personalization.memory.store import AUTOMATIC_FACT_PROVENANCE, MemoryStore
 from ai_ecosystem.personalization.personality.profiles import (
     PersonalityProfile,
     PreferenceProfile,
@@ -89,9 +89,12 @@ class PersonalizationEngine:
         facts: list[Memory] = []
         relevant: list[Memory] = []
         if self._memories is not None:
-            facts = self._memories.retrieve(
-                MemoryScope.GLOBAL, memory_type=MemoryType.SEMANTIC, limit=5
-            )
+            facts = [
+                memory for memory in self._memories.retrieve(
+                    MemoryScope.GLOBAL, memory_type=MemoryType.SEMANTIC, limit=None,
+                )
+                if memory.provenance != AUTOMATIC_FACT_PROVENANCE
+            ][:5]
             if project_id:
                 relevant.extend(
                     self._memories.retrieve(

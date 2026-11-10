@@ -82,22 +82,18 @@ def test_unc_and_absolute_paths_refused(tmp_path):
         assert "escapes" in result.error or "not a file" in result.error, evil
 
 
-def test_stdout_flood_truncated_and_marked(tmp_path):
+def test_trusted_terminal_handler_stdout_flood_truncated_and_marked(tmp_path):
     reg = ToolRegistry()
     for tool, handler in terminal_tools(tmp_path):
         reg.register(tool, handler)
-    runner = ToolRunner(reg, GrantAllAuthorizer())
-    result = runner.run(
-        reg.build_call(
-            "t", "terminal.execute", {"command": [sys.executable, "-c", "print('x' * 300000)"]}
-        )
-    )
+    # Handler data-shaping unit check, not proof of production OS isolation.
+    result = reg.handler("terminal.execute")({"command": [sys.executable, "-c", "print('x' * 300000)"]})
     assert result.success is True
     assert len(result.output) < 300000
     assert "truncated" in result.output
 
 
-def test_timeout_kills_process_no_orphan_output(tmp_path):
+def test_unconfigured_isolation_never_starts_process_or_creates_output(tmp_path):
     marker = tmp_path / "finished.marker"
     reg = ToolRegistry()
     for tool, handler in terminal_tools(tmp_path):
@@ -120,7 +116,7 @@ def test_timeout_kills_process_no_orphan_output(tmp_path):
     )
     assert time.monotonic() - started < 20
     assert result.success is False
-    assert "timed out" in result.error
+    assert "filesystem isolation" in result.error
     time.sleep(1)
     assert not marker.exists()
 

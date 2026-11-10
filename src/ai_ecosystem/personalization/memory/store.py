@@ -20,6 +20,8 @@ from ai_ecosystem.core.persistence.sqlite import Database
 from ai_ecosystem.personalization.memory.models import ConsolidationProposal, MemoryCandidate
 from ai_ecosystem.personalization.memory.verifier import MemoryVerifier, VerificationReceipt
 
+AUTOMATIC_FACT_PROVENANCE = "automatic_user_fact"
+
 _STOPWORDS = frozenset(
     "a an the and or but of to in on for with is are was were be been it its this that "
     "these those as at by from into over after such no not only also than then there "
@@ -152,12 +154,13 @@ class MemoryStore:
         scope_id: str = "",
         memory_type: MemoryType | None = None,
         query: str = "",
-        limit: int = 10,
+        limit: int | None = 10,
         project_id: str = "",
         include_archived: bool = False,
     ) -> list[Memory]:
         """Retrieve relevant, non-expired memories. Results remain untrusted DATA."""
         query_words = keywords(query)
+        normalized_query = " ".join(query.casefold().split())
         now = utcnow()
         scored: list[tuple[float, str, str, Memory]] = []
         for memory in self._repo.list():
@@ -165,15 +168,25 @@ class MemoryStore:
                 memory.status is MemoryStatus.ARCHIVED and not include_archived
             ):
                 continue
-            if memory.expires_at is not None and memory.expires_at <= now:
+            if self.expired(memory, now):
                 continue
             if not self._visible(memory, scope, scope_id, project_id):
                 continue
             if memory_type is not None and memory.type is not memory_type:
                 continue
-            relevance = self._relevance(query_words, memory)
-            if query_words and relevance <= 0.0:
-                continue
+            if memory.provenance == AUTOMATIC_FACT_PROVENANCE:
+                if normalized_query:
+                    if not self._matches_automatic_fact(normalized_query, memory):
+                        continue
+                    relevance = 1.0
+                else:
+                    if scope is not MemoryScope.GLOBAL:
+                        continue
+                    relevance = 0.0
+            else:
+                relevance = self._relevance(query_words, memory)
+                if query_words and relevance <= 0.0:
+                    continue
             trust = 1.0 if memory.verified else 0.0
             score = (
                 0.45 * relevance
@@ -184,7 +197,17 @@ class MemoryStore:
             )
             scored.append((round(score, 3), memory.created_at.isoformat(), memory.id, memory))
         scored.sort(key=lambda item: (-item[0], item[1], item[2]))
-        return [memory for _, _, _, memory in scored[: max(0, limit)]]
+        selected = scored if limit is None else scored[: max(0, limit)]
+        return [memory for _, _, _, memory in selected]
+
+    def get(self, memory_id: str) -> Memory | None:
+        return self._repo.get(memory_id)
+
+    @staticmethod
+    def expired(memory: Memory, now: datetime) -> bool:
+        return bool((memory.expires_at is not None and memory.expires_at <= now)
+                    or (memory.retention_days is not None
+                        and (now - memory.created_at).total_seconds() >= memory.retention_days * 86400))
 
     @staticmethod
     def _visible(memory: Memory, scope: MemoryScope, scope_id: str, project_id: str) -> bool:
@@ -200,12 +223,24 @@ class MemoryStore:
             return 0.0
         return len(query_words & keywords(memory.content)) / len(query_words)
 
+    @staticmethod
+    def _matches_automatic_fact(query: str, memory: Memory) -> bool:
+        terms = memory.metadata.get("recall_terms")
+        if not isinstance(terms, list):
+            return False
+        # Include + and # in the boundary so C++ and C# keep their identities.
+        return any(
+            re.search(r"(?<![\w+#])" + re.escape(term.casefold()) + r"(?![\w+#])", query)
+            for term in terms if isinstance(term, str) and term
+        )
+
     def find_conflicts(self, candidate: MemoryCandidate, limit: int = 5) -> list[Memory]:
         candidate_words = keywords(candidate.content)
         hits: list[tuple[int, Memory]] = []
         for memory in self._repo.list():
             if (
                 memory.status is not MemoryStatus.ACTIVE
+                or self.expired(memory, utcnow())
                 or memory.scope is not candidate.scope
                 or memory.scope_id != candidate.scope_id
                 or memory.type is not candidate.type
@@ -324,7 +359,7 @@ class MemoryStore:
             expired_by_date = memory.expires_at is not None and memory.expires_at <= moment
             expired_by_retention = (
                 memory.retention_days is not None
-                and (moment - memory.created_at).total_seconds() / 86400.0 > memory.retention_days
+                and (moment - memory.created_at).total_seconds() / 86400.0 >= memory.retention_days
             )
             if (expired_by_date or expired_by_retention) and self.delete(memory.id):
                 purged.append(memory.id)
@@ -337,7 +372,7 @@ class MemoryStore:
             for m in self._repo.list()
             if m.status is MemoryStatus.ACTIVE
             and m.cloud_eligible
-            and not (m.expires_at and m.expires_at <= now)
+            and not self.expired(m, now)
         ]
 
     def _emit(self, event_type: EventType, task_id: str, payload: dict) -> None:

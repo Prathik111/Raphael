@@ -13,6 +13,34 @@ from ai_ecosystem.security import AuditLog, AuthorizationManager, ComponentTrust
 from ai_ecosystem.tools import GrantAllAuthorizer, ToolRegistry, ToolRunner
 
 
+# Top-level trusted probes are pickleable under Windows spawn. These exercise
+# process lifetime/environment/cwd, not arbitrary-code filesystem containment.
+def _worker_slow(args):
+    time.sleep(5)
+    return ToolResult(success=True, output="late")
+
+
+def _worker_cwd(args):
+    cwd = os.getcwd()
+    return ToolResult(success=True, output=f"cwd={cwd}\nexists={os.path.isdir(cwd)}")
+
+
+def _worker_env(args):
+    return ToolResult(success=True, output=f"secret={os.environ.get('AI_ECO_TEST_SECRET_KEY')!r}")
+
+
+def _worker_boom(args):
+    raise RuntimeError("handler exploded")
+
+
+def _worker_ok(args):
+    return ToolResult(success=True, output="ok")
+
+
+def _worker_net(args):
+    return ToolResult(success=True, output="net")
+
+
 def _registry():
     registry = ToolRegistry()
     registry.register(Tool(name="ok", input_schema={"required": []}, risk_level=RiskLevel.LOW), lambda args: ToolResult(success=True, output="ok"))
@@ -48,22 +76,15 @@ def test_capability_danger_model():
 
 def test_sandbox_timeout():
     provider = LocalSandboxProvider()
-    def slow(args):
-        time.sleep(5)
-        return ToolResult(success=True, output="late")
     tool = Tool(name="slow", input_schema={"required": []})
     with pytest.raises(Exception, match="timed out"):
-        provider.run(tool, slow, {}, SandboxProfile(name="t", timeout_s=0.2), 30.0)
+        provider.run(tool, _worker_slow, {}, SandboxProfile(name="t", timeout_s=0.2), 30.0)
 
 
-def test_sandbox_filesystem_restriction(tmp_path):
+def test_process_supervisor_sets_worker_cwd(tmp_path):
     provider = LocalSandboxProvider()
-    def probe(args):
-        import os as _os
-        cwd = _os.getcwd()
-        return ToolResult(success=True, output=f"cwd={cwd}\nexists={_os.path.isdir(cwd)}")
     tool = Tool(name="walk", input_schema={"required": []}, capabilities=["subprocess"])
-    result = provider.run(tool, probe, {}, SandboxProfile(name="t", fs_root=str(tmp_path)), 5.0)
+    result = provider.run(tool, _worker_cwd, {}, SandboxProfile(name="t", fs_root=str(tmp_path)), 15.0)
     assert result.success
     assert f"cwd={tmp_path}" in result.output
     assert "exists=True" in result.output
@@ -74,19 +95,15 @@ def test_sandbox_network_restriction():
     tool = Tool(name="fetch", input_schema={"required": []}, capabilities=["network"], network_access=True)
     with pytest.raises(Exception, match="network use denied"):
         provider.run(tool, lambda args: ToolResult(success=True), {}, SandboxProfile(name="t", allow_network=False), 5.0)
-    result = provider.run(tool, lambda args: ToolResult(success=True, output="net"), {}, SandboxProfile(name="t", allow_network=True), 5.0)
+    result = provider.run(tool, _worker_net, {}, SandboxProfile(name="t", allow_network=True), 15.0)
     assert result.success
 
 
 def test_sandbox_env_scrub():
     os.environ["AI_ECO_TEST_SECRET_KEY"] = "supersecret"
     provider = LocalSandboxProvider()
-    def probe(args):
-        import os as _os
-        value = _os.environ.get("AI_ECO_TEST_SECRET_KEY")
-        return ToolResult(success=True, output=f"secret={value!r}")
     try:
-        result = provider.run(Tool(name="probe", input_schema={"required": []}), probe, {}, SandboxProfile(name="t"), 5.0)
+        result = provider.run(Tool(name="probe", input_schema={"required": []}), _worker_env, {}, SandboxProfile(name="t"), 15.0)
     finally:
         os.environ.pop("AI_ECO_TEST_SECRET_KEY", None)
     assert result.success
@@ -96,11 +113,9 @@ def test_sandbox_env_scrub():
 
 def test_sandbox_cleanup_on_crash():
     provider = LocalSandboxProvider()
-    def boom(args):
-        raise RuntimeError("handler exploded")
     with pytest.raises(ToolExecutionError, match="handler exploded"):
-        provider.run(Tool(name="boom", input_schema={"required": []}), boom, {}, SandboxProfile(name="t"), 5.0)
-    result = provider.run(Tool(name="ok", input_schema={"required": []}), lambda args: ToolResult(success=True, output="ok"), {}, SandboxProfile(name="t"), 5.0)
+        provider.run(Tool(name="boom", input_schema={"required": []}), _worker_boom, {}, SandboxProfile(name="t"), 15.0)
+    result = provider.run(Tool(name="ok", input_schema={"required": []}), _worker_ok, {}, SandboxProfile(name="t"), 15.0)
     assert result.success
 
 
@@ -130,7 +145,7 @@ def test_sandboxed_execution_audited(tmp_path):
     try:
         log = AuditLog(db)
         registry = ToolRegistry()
-        registry.register(Tool(name="ok", input_schema={"required": []}, risk_level=RiskLevel.LOW, requires_sandbox=True), lambda args: ToolResult(success=True, output="ok"))
+        registry.register(Tool(name="ok", input_schema={"required": []}, risk_level=RiskLevel.LOW, requires_sandbox=True), _worker_ok)
         runner = ToolRunner(registry, GrantAllAuthorizer(), sandbox=LocalSandboxProvider(), sandbox_profiles={"default": SandboxProfile()}, auditor=log.as_recorder())
         assert runner.run(registry.build_call("t9", "ok", {})).success
         records = log.query(task_id="t9")

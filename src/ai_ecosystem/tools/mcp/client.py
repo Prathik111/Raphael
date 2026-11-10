@@ -18,13 +18,15 @@ from .http_transport import MCPHTTPTransport
 
 
 class MCPConnection:
-    def __init__(self, config: ServerConfig, workspace: Path):
+    def __init__(self, config: ServerConfig, workspace: Path, *, launch_env: dict[str, str] | None = None):
         self.config, self.workspace = config, workspace
+        # Host-only injection for bundled servers, never populated from model/config data.
+        self.launch_env = dict(launch_env or {})
         self.ready = threading.Event()
         self.stopping = threading.Event()
         self.private_values = [
             os.environ[name] for name in config.env_names if os.environ.get(name)
-        ]
+        ] + list(self.launch_env.values())
         self.error = ""
         self.tools: list[dict] = []
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -98,6 +100,7 @@ class MCPConnection:
                         )
                         raise RuntimeError("Required MCP environment variable is missing")
                     base[name] = os.environ[name]
+                base.update(self.launch_env)
                 # Never copy the parent environment wholesale or log server stderr.
                 errlog = stack.enter_context(open(os.devnull, "w"))  # noqa: SIM115 -- owned by ExitStack
                 transport = stdio_client(

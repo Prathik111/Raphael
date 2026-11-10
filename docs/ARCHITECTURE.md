@@ -2,9 +2,49 @@
 
 ## Scope
 
-This document describes the architecture as implemented on the documented hardened branch snapshot. It separates implemented contracts from long-term vision.
+The desktop production runtime now uses a durable conversation/action/observation
+loop, described in [CONVERSATION_RUNTIME.md](CONVERSATION_RUNTIME.md). It supports
+native tool messages, a one-action JSON fallback, scoped model-driven children,
+public page retrieval, context compaction and explicit evidence labels. The
+one-shot plan/DAG lifecycle below remains the legacy workflow API and foundation;
+it is no longer the default desktop conversation path.
 
 ## Core lifecycle
+
+[Memory layers and Obsidian](MEMORY_AND_OBSIDIAN.md) separate expiring,
+conversation-scoped working notes from approved persistent facts. Fresh bounded
+memory projection is excluded from durable compaction summaries. Native read-only
+vault tools bind an operator-selected root identity, use bounded handle-checked
+snapshots and import exact excerpts only through normal approval/ToolRunner.
+
+The bundled [terminal MCP](TERMINAL_MCP.md) exposes permission-scoped Docker argv
+execution through an owned stdio SDK session. Outer approval/ledger controls issue
+private exact-action receipts; the server revalidates through ToolRunner and never
+falls back to a host shell. Read-only/write workspace permissions are operator-owned.
+
+The production loop now delegates model lifecycle to `orchestrator/inference.py`,
+context projection/compaction to `context.py`, evidence projection to `evidence.py`
+and operator criteria to `completion.py`. Shared resource budgets are independent
+of authorization. Fresh observations and atomic side-effect reservations have
+separate durable contracts. Scoped skills/recall, continued child sessions and
+opt-in usage feedback are wired through the production composition. Arbitrary
+terminal/Git calls require the explicit container backend; the process provider
+refuses them. See [RUNTIME_INFERENCE.md](RUNTIME_INFERENCE.md) for limits, interfaces
+and unverified environment properties.
+
+Native Ollama and configured OpenAI-compatible providers now share this runtime.
+Atomic router replacement and per-turn snapshots prevent settings races; children
+inherit those snapshots. Provider/discovery/privacy, ephemeral live output,
+selected-file checkpoints and operational controls are described in
+[PROVIDER_CONFIGURATION.md](PROVIDER_CONFIGURATION.md). Host-generated restore
+payloads use private digest-bound container stdin through the normal authorization
+boundary. Scoped user-memory proposals require explicit approval.
+
+Memory retention expires at the declared duration boundary (including zero days
+at creation), consistent with explicit expiry timestamps. Retention checks accept
+an explicit clock value for deterministic verification.
+Equal scheduler clock ticks use persisted enqueue order rather than random IDs;
+SQLite insertion and order assignment occur in one transaction.
 
 ```text
 USER GOAL
@@ -45,7 +85,9 @@ RECOVERY / REPLAN / ESCALATION
 PERSISTENCE + AUDIT + MEMORY
 ```
 
-The single-agent orchestrator is the preferred default. Multi-agent facilities exist as bounded extensions; they are not a reason to bypass the shared security/execution path.
+The production conversation orchestrator is the preferred default. Children use
+the same ToolRunner, approval store and durable replay ledger with narrower tool
+scopes. The legacy graph orchestrator remains available for workflow callers.
 
 ## Package responsibilities
 
@@ -65,7 +107,9 @@ Independent post-execution assessment. It should not trust executor success flag
 Classifies failures, applies bounded retry/replan policy and escalates when the system cannot safely establish the desired state.
 
 ### `agent/orchestrator`
-Coordinates the PACE-style single-agent lifecycle over persistence, planning, policy, execution, verification, recovery, memory and personalization.
+Owns the production ConversationAgent reasoning loop and the legacy PACE-style
+SingleAgent workflow. ConversationStore is the shared durable transcript for the
+model, desktop and recovery. Both execution paths use ToolRunner.
 
 ### `tools/registry` and `tools/mcp`
 Define tool metadata and adapters. FastMCP is an integration mechanism, not an authorization boundary.
@@ -76,7 +120,11 @@ The security choke points: capability/trust envelope, risk/policy/authorization,
 ### `intelligence`
 Model-provider abstraction/router and research pipeline. Model selection must respect capability and privacy/data-classification constraints.
 
-The desktop currently exposes Ollama as its only selectable model provider. Settings flow through the authenticated RuntimeAPI to the active provider/router; installed model tags are discovered from the configured Ollama server, and generation controls are sent as native Ollama chat options. The endpoint validator restricts all endpoints to localhost or loopback IP addresses; provider requests disable environment proxies and redirects. Additional providers and automatic fallback are intentionally not selectable until their settings and privacy behavior are implemented.
+The desktop exposes native Ollama and OpenAI-compatible Chat Completions providers.
+Authenticated settings/discovery update the router atomically; turns/descendants
+retain snapshots. Ollama is loopback-only; hosted compatible inference requires
+destination and personal-context consent. Discovery/manual IDs and configured
+fallback are supported, with limits in PROVIDER_CONFIGURATION.md.
 
 ### `personalization`
 Structured personality/preferences plus scoped persistent memory. These are context and behavior inputs, never authorization inputs.

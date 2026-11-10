@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
+from contextvars import ContextVar
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any, Protocol
 
@@ -49,7 +51,15 @@ def _safe_output_snippet(output: Any, limit: int = 500) -> str:
     return text if len(text) <= limit else text[:limit] + f"… [{len(text) - limit} more chars]"
 
 
-def _run_with_deadline(handler: Any, arguments: dict, timeout_s: float) -> Any:
+_TOOL_CONTEXT: ContextVar[tuple[Any, Any]] = ContextVar("tool_context", default=(None, None))
+
+
+def current_tool_context() -> tuple[Any, Any]:
+    """Trusted invocation identity and cancellation, never model arguments."""
+    return _TOOL_CONTEXT.get()
+
+
+def _run_with_deadline(handler: Any, arguments: dict, timeout_s: float, cancel_token: Any = None, call: Any = None) -> Any:
     """Deadline for trusted non-sandboxed handlers.
 
     Untrusted OS/process tools must be sandboxed; a Python thread cannot be
@@ -59,14 +69,21 @@ def _run_with_deadline(handler: Any, arguments: dict, timeout_s: float) -> Any:
     box: dict[str, Any] = {}
 
     def target() -> None:
+        context_token = _TOOL_CONTEXT.set((call, cancel_token))
         try:
             box["result"] = handler(arguments)
         except BaseException as exc:
             box["error"] = exc
+        finally:
+            _TOOL_CONTEXT.reset(context_token)
 
     thread = threading.Thread(target=target, daemon=True, name="tool-runner")
     thread.start()
-    thread.join(max(float(timeout_s), 0.0))
+    deadline = time.monotonic() + max(float(timeout_s), 0.0)
+    while thread.is_alive() and time.monotonic() < deadline:
+        thread.join(min(0.1, max(0.0, deadline - time.monotonic())))
+        if cancel_token is not None and cancel_token.cancelled:
+            raise ToolError("Cancelled or deadline reached while tool was running; external work may still be running")
     if thread.is_alive():
         raise FuturesTimeoutError(f"handler exceeded {timeout_s}s deadline")
     if "error" in box:
@@ -101,6 +118,11 @@ class DenyAllAuthorizer:
 
 
 class ToolRunner:
+    def input_bytes(self, data: bytes):
+        prepare = getattr(self._sandbox, "input_bytes", None)
+        if prepare is None:
+            raise ValueError("Private input requires the configured container backend")
+        return prepare(data)
     """Runs validation -> authorization -> durable identity -> execution."""
 
     def __init__(
@@ -127,6 +149,10 @@ class ToolRunner:
         if self._bus is not None:
             self._bus.publish(Event(event_type=event_type, task_id=task_id, payload=payload))
 
+    def with_authorizer(self, authorizer: Authorizer) -> ToolRunner:
+        return ToolRunner(self._registry, authorizer, self._bus, self._sandbox,
+                          self._sandbox_profiles, self._auditor, self._ledger)
+
     def _fail(
         self,
         call: ToolCall,
@@ -134,6 +160,7 @@ class ToolRunner:
         error: str,
         tool: Tool | None = None,
         permission: Permission | None = None,
+        termination_unknown: bool = False,
     ) -> ToolResult:
         safe_error = _safe_error(error)
         call.status = ToolCallStatus.FAILED
@@ -142,7 +169,8 @@ class ToolRunner:
         )
         self._audit(call, tool or call.tool, permission, False, safe_error)
         return ToolResult(
-            task_id=call.task_id, tool_call_id=call.id, success=False, error=safe_error
+            task_id=call.task_id, tool_call_id=call.id, success=False, error=safe_error,
+            termination_unknown=termination_unknown,
         )
 
     def _validate(self, tool: Tool, call: ToolCall) -> str | None:
@@ -206,17 +234,19 @@ class ToolRunner:
         """Reserve exact semantic action; model-generated call IDs are not identity."""
         semantic_tool = tool.action_identity or call.tool
         digest = action_hash(call.task_id, semantic_tool, dict(call.arguments))
-        if self._ledger is not None:
-            record = self._ledger.get(digest)
-            if record is not None:
-                return (
-                    False,
-                    f"action already has durable state {record.state.value}; reconcile before replay",
-                )
-            self._ledger.begin(call.task_id, semantic_tool, dict(call.arguments))
         with self._seen_lock:
             if call.id in self._seen_ids:
                 return False, f"duplicate call id {call.id!r}: already executed"
+            if self._ledger is not None:
+                if tool.observation_only and "mcp-external" not in tool.capabilities:
+                    try:
+                        digest = self._ledger.begin_observation(call.task_id, semantic_tool, dict(call.arguments)).action_hash
+                    except ValueError as exc:
+                        return False, str(exc)
+                else:
+                    record, claimed = self._ledger.claim_once(call.task_id, semantic_tool, dict(call.arguments))
+                    if not claimed:
+                        return False, f"action already has durable state {record.state.value}; reconcile before replay"
             self._seen_ids.add(call.id)
         return True, digest
 
@@ -238,10 +268,13 @@ class ToolRunner:
             call.arguments = {"redacted": True}
             return self._fail(call, EventType.TOOL_FAILED, "MCP tool privacy guard is unavailable or revoked", tool)
         if guard is not None:
+            context_token = _TOOL_CONTEXT.set((call, cancel_token))
             try:
                 blocked = guard(dict(call.arguments))
             except Exception:
                 blocked = "tool argument privacy check failed"
+            finally:
+                _TOOL_CONTEXT.reset(context_token)
             if blocked:
                 # Do not persist rejected credentials in request/approval/audit payloads.
                 call.arguments = {"redacted": True}
@@ -305,7 +338,7 @@ class ToolRunner:
         if tool.requires_sandbox:
             return self._run_sandboxed(call, tool, handler, permission, cancel_token, identity)
         try:
-            result = _run_with_deadline(handler, dict(call.arguments), tool.timeout_s)
+            result = _run_with_deadline(handler, dict(call.arguments), tool.timeout_s, cancel_token, call)
         except FuturesTimeoutError:
             return self._fail(
                 call,
@@ -313,9 +346,11 @@ class ToolRunner:
                 str(ToolTimeoutError(call.tool, tool.timeout_s)),
                 tool,
                 permission,
+                termination_unknown=True,
             )
         except (ToolError, DomainValidationError) as exc:
-            return self._fail(call, EventType.TOOL_FAILED, str(exc), tool, permission)
+            return self._fail(call, EventType.TOOL_FAILED, str(exc), tool, permission,
+                              termination_unknown="may still" in str(exc).lower())
         except Exception as exc:
             return self._fail(
                 call, EventType.TOOL_FAILED, f"handler crashed: {exc}", tool, permission
@@ -402,7 +437,7 @@ class ToolRunner:
             digest = hashlib.sha256(repr(result.output).encode("utf-8", "replace")).hexdigest()
             self._ledger.transition(
                 identity,
-                ExecutionState.COMPLETED if result.success else ExecutionState.FAILED,
+                ExecutionState.UNKNOWN if result.termination_unknown else ExecutionState.COMPLETED if result.success else ExecutionState.FAILED,
                 digest,
             )
         self._audit(

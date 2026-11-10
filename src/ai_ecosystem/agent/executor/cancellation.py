@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from typing import Any
 
 
 class CancellationToken:
@@ -15,6 +16,10 @@ class CancellationToken:
         self._event = threading.Event()
         self._parent = parent
         self._deadline = deadline
+        self.resource_budget: object | None = parent.resource_budget if parent is not None else None
+        self.model_router: Any = parent.model_router if parent is not None else None
+        self.model_options: Any = parent.model_options if parent is not None else None
+        self.privacy_filter: Any = parent.privacy_filter if parent is not None else None
 
     def cancel(self) -> None:
         self._event.set()

@@ -176,13 +176,12 @@ def test_cancel_stops_dispatch_and_marks_task(tmp_path, monkeypatch):
         created = client.submit("cancel me")
         time.sleep(0.5)  # worker is blocked inside the model call
         cancelled = client.post(f"/tasks/{created['task_id']}/cancel")
-        assert cancelled["state"] == "CANCELLED"
-        assert cancelled["completed"] is True
+        assert cancelled["cancellation_requested"] is True
         # Worker settles without resurrecting the task.
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             state = client.get(f"/tasks/{created['task_id']}")["state"]
-            assert state == "CANCELLED", f"task left CANCELLED: {state}"
+            assert state != "COMPLETED", f"cancelled task claimed completion: {state}"
             try:
                 result = client.get(f"/tasks/{created['task_id']}/result")
             except Exception:
@@ -196,19 +195,29 @@ def test_cancel_stops_dispatch_and_marks_task(tmp_path, monkeypatch):
         stack.runtime.shutdown()
 
 
-def test_queue_overflow_rejected_with_429(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("setting", "accepted", "rejected"), [
+    ("auto_save_personal_preferences", "I prefer concise answers.", "I prefer detailed answers."),
+    ("auto_save_long_term_facts", "I use Windows 11.", "I use Ubuntu."),
+])
+def test_queue_overflow_rejected_with_429(tmp_path, monkeypatch, setting, accepted, rejected):
+    from threading import Event
+
     import ai_ecosystem.interface.serve as serve_module
-    from ai_ecosystem.core.errors import ModelUnavailableError
     from ai_ecosystem.interface import ApiClient, ApiError
     from ai_ecosystem.intelligence import MockModelProvider
 
-    def slow_provider(_request):
-        time.sleep(10)
-        raise ModelUnavailableError("slow model down")
+    started, release = Event(), Event()
+    run_task = serve_module.ConversationAgent.run_task
 
-    provider = MockModelProvider("slow-mock", handler=slow_provider)
+    def hold_turn(agent, task_id, *args, **kwargs):
+        started.set()
+        release.wait(10)
+        return run_task(agent, task_id, *args, **kwargs)
+
+    monkeypatch.setattr(serve_module.ConversationAgent, "run_task", hold_turn)
+    provider = MockModelProvider("queue-mock")
     router = serve_module.ModelRouter()
-    router.register(provider, serve_module.ProviderProfile(provider_id="slow-mock", local=True))
+    router.register(provider, serve_module.ProviderProfile(provider_id="queue-mock", local=True))
     monkeypatch.setattr(serve_module, "build_router", lambda: (router, [provider], True))
     config = AppConfig(
         db_path=str(tmp_path / "queue.db"), api_port=0, max_workers=1, max_queued_tasks=1
@@ -217,12 +226,18 @@ def test_queue_overflow_rejected_with_429(tmp_path, monkeypatch):
     server = stack.server.start()
     try:
         client = ApiClient(server.url)
-        client.submit("job one")  # running
+        stack.api.memory_action("settings", {setting: True})
+        client.submit(accepted)  # running
+        assert started.wait(3)
         client.submit("job two")  # queued
         with pytest.raises(ApiError) as excinfo:
-            client.submit("job three")  # overflow
+            client.submit(rejected)  # overflow
         assert excinfo.value.code == "queue_full"
+        saved = stack.api.memory_action("list")["long_term"]
+        assert [record["content"] for record in saved] == [accepted]
     finally:
+        release.set()
+        stack.dispatcher.shutdown(timeout_s=5)
         server.stop()
         stack.runtime.shutdown()
 

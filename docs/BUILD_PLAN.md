@@ -1,5 +1,15 @@
 # AI Ecosystem — Proper Engineering Build Plan
 
+Current implementation note (2026-10-31): schema-5 inference/resource controls,
+fresh observation identities, continued scoped children, skills and fail-closed
+container execution are documented in RUNTIME_INFERENCE.md. The desktop uses the bounded,
+durable conversation runtime documented in CONVERSATION_RUNTIME.md. Legacy gate
+completion below is historical, not proof of frontier parity or release readiness.
+Configured OpenAI-compatible providers, automatic/manual discovery, live drafts,
+approved memory proposals and selected-file checkpoints are now integrated; see
+PROVIDER_CONFIGURATION.md. General semantic verification, broader specialist teams
+and environment-independent OS isolation remain open work. See CURRENT_STATUS for tests.
+
 > The earlier 44-phase roadmap is **architecturally good but too broad to use as an actual engineering execution plan**. It tells you *what exists*, but not rigorously enough:
 > * what exact code gets written first
 > * what depends on what
@@ -1085,6 +1095,12 @@ confidence
 ---
 
 # BUILD GATE 12 — Memory
+
+2026-11-06 integration: conversation-scoped expiring working notes, approved
+long-term facts, operator management and native read-only Obsidian search/read/
+exact-excerpt import are now wired to the production runtime. See
+[MEMORY_AND_OBSIDIAN.md](MEMORY_AND_OBSIDIAN.md) and CURRENT_STATUS.md for tests and
+limits; the historical gate status below is not a release-readiness claim.
 
 > **Status:** ✅ Complete (2026-09-03: scoped lifecycle store, deterministic retrieval, conflicts preserve history, propose/apply consolidation, retention/privacy flags, malicious memory cannot authorize, 26 tests)
 

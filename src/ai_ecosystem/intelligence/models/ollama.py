@@ -83,6 +83,9 @@ class OllamaSettings(BaseModel):
     provider: Literal["ollama"] = "ollama"
     endpoint: str = DEFAULT_ENDPOINT
     model: str = ""
+    subagent_model: str = ""
+    review_model: str = ""
+    tool_mode: Literal["auto", "native", "json"] = "auto"
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     top_p: float = Field(default=0.9, gt=0.0, le=1.0)
     top_k: int = Field(default=40, ge=0, le=1000)
@@ -91,13 +94,16 @@ class OllamaSettings(BaseModel):
     num_predict: int = Field(default=1024, ge=1, le=32768)
     timeout_s: float = Field(default=180.0, ge=1.0, le=600.0)
     think: bool = False
+    auto_discover: bool = True
+    fallback_model: str = ""
+    stream_output: bool = True
 
     @field_validator("endpoint")
     @classmethod
     def validate_endpoint(cls, value: str) -> str:
         return normalize_ollama_endpoint(value)
 
-    @field_validator("model")
+    @field_validator("model", "subagent_model", "review_model", "fallback_model")
     @classmethod
     def validate_model(cls, value: str) -> str:
         value = value.strip()
@@ -167,6 +173,12 @@ class OllamaModelProvider(ModelProvider):
         self._model = self.settings.model
 
     @property
+    def inference_key(self) -> str:
+        # Role providers share one physical inference server/GPU budget.
+        parsed = urllib.parse.urlparse(self._endpoint)
+        return f"ollama:loopback:{parsed.port or (443 if parsed.scheme == 'https' else 80)}"
+
+    @property
     def model(self) -> str:
         return self._model
 
@@ -183,14 +195,13 @@ class OllamaModelProvider(ModelProvider):
                 )
             model = available[0]
 
-        messages: list[dict[str, str]] = []
-        if request.system:
-            messages.append({"role": "system", "content": request.system})
-        messages.append({"role": "user", "content": request.prompt})
+        from ai_ecosystem.intelligence.models.providers import chat_messages
+
+        messages = chat_messages(request, ollama=True)
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "stream": False,
+            "stream": bool(request.on_text and not request.response_schema and self.settings.stream_output),
             "think": self.settings.think,
             "options": {
                 "temperature": self.settings.temperature,
@@ -213,6 +224,8 @@ class OllamaModelProvider(ModelProvider):
                 }
                 for tool in request.tools
             ]
+        if request.response_schema is not None:
+            payload["format"] = request.response_schema
 
         body = json.dumps(payload).encode("utf-8")
         http_request = urllib.request.Request(
@@ -240,7 +253,39 @@ class OllamaModelProvider(ModelProvider):
         started = time.monotonic()
         try:
             with _open_local(http_request, timeout=timeout) as response:
-                raw = response.read(MAX_BODY_BYTES + 1)
+                if payload["stream"]:
+                    stream_content: list[str] = []
+                    calls: list[dict] = []
+                    decoded, size = {}, 0
+                    for line in response:
+                        size += len(line)
+                        if size > MAX_BODY_BYTES:
+                            raise ModelMalformedError("Ollama stream exceeds size limit")
+                        try:
+                            chunk = json.loads(line)
+                        except ValueError:
+                            raise ModelMalformedError("Ollama returned an invalid stream") from None
+                        if not isinstance(chunk, dict) or not isinstance(chunk.get("message", {}), dict):
+                            raise ModelMalformedError("Ollama stream message is malformed")
+                        message = chunk.get("message", {})
+                        text = message.get("content", "")
+                        if not isinstance(text, str):
+                            raise ModelMalformedError("Ollama stream content is malformed")
+                        stream_content.append(text)
+                        calls.extend(message.get("tool_calls") or [])
+                        if text and request.on_text:
+                            request.on_text(text)
+                        decoded = chunk
+                        if chunk.get("done"):
+                            break
+                        if time.monotonic() - started >= timeout:
+                            raise ModelTimeoutError(timeout_message)
+                    if not decoded.get("done"):
+                        raise ModelMalformedError("Ollama stream ended before completion")
+                    decoded["message"] = {"content": "".join(stream_content), "tool_calls": calls}
+                    raw = json.dumps(decoded).encode()
+                else:
+                    raw = response.read(MAX_BODY_BYTES + 1)
         except TimeoutError as exc:
             raise ModelTimeoutError(timeout_message) from exc
         except urllib.error.HTTPError as exc:

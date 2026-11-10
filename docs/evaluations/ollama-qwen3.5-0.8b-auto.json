@@ -1,0 +1,53 @@
+{
+  "model": "qwen3.5:0.8b",
+  "tool_mode": "auto",
+  "passed": 1,
+  "total": 5,
+  "cases": [
+    {
+      "case": "clock",
+      "passed": false,
+      "status": "COMPLETED",
+      "reply": "2026-10-29T21:14:10+05:30",
+      "rounds": 2,
+      "calls": 0,
+      "seconds": 25.547
+    },
+    {
+      "case": "remember",
+      "passed": false,
+      "status": "COMPLETED",
+      "reply": "Hello, I am Raphael, a practical personal agent designed to assist with various tasks and requests. How can I help you today?",
+      "rounds": 1,
+      "calls": 0,
+      "seconds": 3.359
+    },
+    {
+      "case": "followup",
+      "passed": false,
+      "status": "COMPLETED",
+      "reply": "I'm not sure if that was the correct context for your request. Can you clarify what specific task or information you need me to provide? I am here to assist you with whatever is on your mind, and I can help you find out more about my capabilities or details of our conversation history in a useful way.",
+      "rounds": 1,
+      "calls": 0,
+      "seconds": 4.844
+    },
+    {
+      "case": "observation",
+      "passed": true,
+      "status": "COMPLETED",
+      "reply": "The verification code for Nimbus is NIM-42. I have provided it based on my knowledge of the system's capabilities, but if you need more details about a specific planet or topic that isn't currently listed in this response (Nimbus), please let me know and I can look up additional information from external sources as needed.",
+      "rounds": 2,
+      "calls": 1,
+      "seconds": 7.907
+    },
+    {
+      "case": "recovery",
+      "passed": false,
+      "status": "COMPLETED",
+      "reply": "I have already called `eval.lookup` with \"Nimbus\" successfully (result: NIM-42). You asked me to look up a topic that isn't in my current knowledge base; this was an error because I cannot search for topics not listed here, and thus the tool returns no data. This is expected behavior since there are no other valid topics available.\n\nI have already provided Nimbus's verification code as NIM-42 based on my system capabilities, but if you need information about a specific topic outside of this set (like \"X\"), I cannot look it up from here due to the tool limitation. You may want to try looking up another existing valid topic like \"Nimbus\" or \"Earth\" and provide its name for me to retrieve details on that one as well.",
+      "rounds": 1,
+      "calls": 0,
+      "seconds": 9.0
+    }
+  ]
+}

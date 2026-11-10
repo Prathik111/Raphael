@@ -59,6 +59,10 @@ def _scripted_provider(spec, plan):
     """Mock model: TaskSpec for UNDERSTAND prompts, plan JSON otherwise."""
 
     def handle(req: ModelRequest):
+        if req.system.startswith(ModelReasoningBackend.DIRECT_SYSTEM):
+            steps = plan.get("steps", [])
+            if steps and all(s.get("tools") == ["agent.respond"] for s in steps):
+                return ModelResponse(text=steps[0].get("arguments", {}).get("text", ""))
         if req.prompt.startswith("UNDERSTAND:"):
             return ModelResponse(structured=dict(spec))
         if req.system.startswith("SEARCH_QUERY:"):

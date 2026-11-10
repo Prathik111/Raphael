@@ -24,11 +24,11 @@ def db():
 
 
 def test_migrate_is_idempotent_and_versioned(db):
-    assert db.migrate() == 3
-    assert db.migrate() == 3  # re-run applies nothing
-    assert db.schema_version() == 3
+    assert db.migrate() == 5
+    assert db.migrate() == 5  # re-run applies nothing
+    assert db.schema_version() == 5
     rows = db.query("SELECT version FROM schema_migrations ORDER BY version")
-    assert [r[0] for r in rows] == [1, 2, 3]
+    assert [r[0] for r in rows] == [1, 2, 3, 4, 5]
 
 
 def test_legacy_v1_database_upgrades_to_v2(tmp_path):
@@ -49,11 +49,11 @@ def test_legacy_v1_database_upgrades_to_v2(tmp_path):
         raw.close()
     db = Database(path)
     try:
-        assert db.migrate() == 3
-        assert db.schema_version() == 3
+        assert db.migrate() == 5
+        assert db.schema_version() == 5
         assert db.query("SELECT id FROM tasks") == [("t1",)]
         rows = db.query("SELECT version FROM schema_migrations ORDER BY version")
-        assert [r[0] for r in rows] == [1, 2, 3]
+        assert [r[0] for r in rows] == [1, 2, 3, 4, 5]
     finally:
         db.close()
 

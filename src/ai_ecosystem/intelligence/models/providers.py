@@ -15,6 +15,7 @@ from ai_ecosystem.core.errors.exceptions import ModelMalformedError, ModelUnavai
 
 
 class ModelCapabilities(BaseModel):
+    max_concurrency: int = Field(default=1, ge=1, le=32)
     tool_calling: bool = False
     structured_output: bool = False
     reasoning: bool = False
@@ -40,13 +41,45 @@ class ModelToolCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+class ModelMessage(BaseModel):
+    """Provider-neutral conversation message; tool results retain call identity."""
+
+    role: str
+    content: str = ""
+    tool_calls: list[ModelToolCall] = Field(default_factory=list)
+    tool_call_id: str = ""
+    name: str = ""
+    internal: bool = False
+
+
+def chat_messages(request: ModelRequest, *, ollama: bool = False) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = []
+    if request.system:
+        messages.append({"role": "system", "content": request.system})
+    for message in request.messages:
+        item: dict[str, Any] = {"role": message.role, "content": message.content}
+        if message.tool_calls:
+            item["tool_calls"] = [{"id": call.id, "type": "function", "function": {
+                "name": call.name, "arguments": call.arguments if ollama else json.dumps(call.arguments),
+            }} for call in message.tool_calls]
+        if message.role == "tool":
+            item["tool_name" if ollama else "tool_call_id"] = message.name if ollama else message.tool_call_id
+        messages.append(item)
+    if request.prompt:
+        messages.append({"role": "user", "content": request.prompt})
+    return messages
+
+
 class ModelRequest(BaseModel):
+    on_text: Callable[[str], None] | None = Field(default=None, exclude=True)
     prompt: str = ""
     system: str = ""
     timeout_s: float = 30.0
     max_tokens: int = 1024
     tools: list[ModelToolDefinition] = Field(default_factory=list)
     tool_choice: str | dict[str, Any] = "auto"
+    messages: list[ModelMessage] = Field(default_factory=list)
+    response_schema: dict[str, Any] | None = None
 
 
 class ModelResponse(BaseModel):
@@ -64,6 +97,10 @@ class ModelProvider(ABC):
     def __init__(self, provider_id: str, capabilities: ModelCapabilities) -> None:
         self.provider_id = provider_id
         self.capabilities = capabilities
+
+    @property
+    def inference_key(self) -> str:
+        return self.provider_id
 
     @abstractmethod
     def complete(self, request: ModelRequest) -> ModelResponse:
@@ -167,7 +204,7 @@ def _task_spec_fallback(request: ModelRequest, model_cls: type[BaseModel]) -> Ba
 def request_structured(
     provider: ModelProvider, request: ModelRequest, model_cls: type[BaseModel]
 ) -> BaseModel:
-    response = provider.complete(request)
+    response = provider.complete(request.model_copy(update={"response_schema": model_cls.model_json_schema()}))
     try:
         if response.structured:
             return model_cls.model_validate(response.structured)

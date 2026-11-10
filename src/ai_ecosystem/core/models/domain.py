@@ -80,6 +80,8 @@ class Tool(Entity):
     # Trusted registry metadata, never supplied by model tool-call arguments.
     # Dynamic adapters keep semantic replay identity stable across reconnects.
     action_identity: str = ""
+    # Host-owned declaration for repeatable observations; never an MCP hint.
+    observation_only: bool = False
     requires_sandbox: bool = False
     sandbox_profile: str = "default"
     # Capability metadata (review: policy reasons about capabilities,
@@ -107,6 +109,9 @@ class ToolResult(Entity):
     output: Any = None
     error: str | None = None
     exit_code: int | None = None
+    # Trusted runner/handler observation, never a model authorization claim.
+    termination_unknown: bool = False
+    output_truncated: bool = False
     # Rollback descriptor (review: mutating ops declare reversibility).
     # None = not assessed; {"rollbackable": bool, "reason": str} otherwise.
     rollback: dict[str, Any] | None = None

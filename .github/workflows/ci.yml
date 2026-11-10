@@ -53,3 +53,22 @@ jobs:
         run: npm ci
       - name: Typecheck/build
         run: npm run build
+      - name: Browser regression setup
+        run: npx playwright install --with-deps chromium
+      - name: Provider settings browser regressions
+        run: npm run test:e2e
+
+  docker-confinement:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[dev]"
+      - name: Install test-only Python image
+        run: |
+          docker pull python@sha256:dd29372629eeba2dd003fd9e9d35a5b8236c44727875a0364254b5127af88e65
+          echo "AI_ECO_TEST_DOCKER_IMAGE=$(docker image inspect --format '{{.Id}}' python@sha256:dd29372629eeba2dd003fd9e9d35a5b8236c44727875a0364254b5127af88e65)" >> "$GITHUB_ENV"
+      - name: Real confinement, selected-file restore and approved terminal MCP
+        run: python -m pytest -q tests/integration/test_docker_live.py tests/integration/test_terminal_mcp_live.py

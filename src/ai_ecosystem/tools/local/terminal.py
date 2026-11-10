@@ -172,10 +172,10 @@ def terminal_tools(
         (
             Tool(
                 name="terminal.execute",
-                description="Run a direct argv process through the sandbox supervisor; explicit human authorization required.",
-                input_schema={
+                description="Run argv inside the operator-configured isolated container; unavailable without that backend. Explicit human authorization is required.",
+                input_schema={"additionalProperties": False,
                     "required": ["command"],
-                    "properties": {"command": "array", "timeout_s": "number", "cwd": "string"},
+                    "properties": {"command": "array", "timeout_s": "number", "cwd": "string", "stdin_sha256": "string"},
                 },
                 risk_level=RiskLevel.CRITICAL,
                 timeout_s=CONTRACT_TIMEOUT_S,

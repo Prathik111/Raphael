@@ -153,9 +153,9 @@ def test_backup_and_restore(tmp_path):
 
 def test_migration_safety(tmp_path):
     db = Database(str(tmp_path / "m.db"))
-    assert db.migrate() == 3
-    assert db.migrate() == 3  # idempotent re-run is safe
-    assert db.schema_version() == 3
+    assert db.migrate() == 5
+    assert db.migrate() == 5  # idempotent re-run is safe
+    assert db.schema_version() == 5
     db.close()
 
 

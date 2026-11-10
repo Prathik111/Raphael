@@ -5,7 +5,6 @@ import json
 import socket
 import subprocess
 import time
-import os
 from pathlib import Path
 
 from ai_ecosystem.tools.mcp.client import MCPConnection
@@ -59,12 +58,11 @@ def test_streamable_http_uses_real_sdk_without_double_opening_client(tmp_path):
         assert json.loads(result["content"][0]["text"])["text"] == "http"
     finally:
         connection.close()
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        else:
-            process.terminate()
-        process.wait(timeout=10)
+        # This fixture owns one server process and its original OS handle.
+        # Avoid reopening a PID via taskkill (denied in some Windows contexts).
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)

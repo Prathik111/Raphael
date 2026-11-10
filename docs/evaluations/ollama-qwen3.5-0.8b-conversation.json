@@ -1,0 +1,53 @@
+{
+  "model": "qwen3.5:0.8b",
+  "tool_mode": "json",
+  "passed": 4,
+  "total": 5,
+  "cases": [
+    {
+      "case": "clock",
+      "passed": true,
+      "status": "COMPLETED",
+      "reply": "Thursday, October 29, 2026",
+      "rounds": 2,
+      "calls": 1,
+      "seconds": 4.562
+    },
+    {
+      "case": "remember",
+      "passed": true,
+      "status": "COMPLETED",
+      "reply": "Mira",
+      "rounds": 1,
+      "calls": 0,
+      "seconds": 1.625
+    },
+    {
+      "case": "followup",
+      "passed": true,
+      "status": "COMPLETED",
+      "reply": "The user's own name, which was \"Mira\".",
+      "rounds": 1,
+      "calls": 0,
+      "seconds": 2.656
+    },
+    {
+      "case": "observation",
+      "passed": true,
+      "status": "COMPLETED",
+      "reply": "The verification code for Nimbus is NIM-42.",
+      "rounds": 2,
+      "calls": 1,
+      "seconds": 4.578
+    },
+    {
+      "case": "recovery",
+      "passed": false,
+      "status": "COMPLETED",
+      "reply": "The verification code for Nimbus is NIM-42.",
+      "rounds": 2,
+      "calls": 1,
+      "seconds": 5.156
+    }
+  ]
+}

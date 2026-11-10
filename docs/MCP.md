@@ -38,6 +38,13 @@ remain untrusted even if another application previously enabled their servers.
 
 ## Configuration and transports
 
+The bundled terminal is an additional configuration kind, `transport: "terminal"`,
+using an owned stdio SDK session internally. Its only permission field is
+`terminal_access: "read-only" | "workspace-write"`; commands, URLs, environment
+names and launch arguments are runtime-owned and cannot be supplied in this kind.
+It requires the configured Docker backend, never starts arbitrary host commands,
+and requires exact approval for every command. See [TERMINAL_MCP.md](TERMINAL_MCP.md).
+
 Operator configurations are persisted under `mcp_servers` in the runtime database's
 existing metadata table. No credential values are persisted in MCP settings.
 
@@ -69,10 +76,15 @@ bridge. Legacy HTTP+SSE, MCP resources, prompts, and sampling are not exposed.
 
 ## Execution and revocation
 
-Discovered contracts have a server/revision namespace, HIGH baseline risk, and
+Discovered external contracts have a server/revision namespace, HIGH baseline risk, and
 mandatory approval. Server annotations cannot lower this policy. Calls pass full
 JSON Schema validation, risk/policy/authorization, the durable execution ledger,
 ToolRunner, and only then the SDK client. There is no API route for invoking tools.
+
+The host-owned bundled terminal raises this baseline to CRITICAL and uses the
+canonical `terminal.execute` replay identity. Private signed runtime receipts
+carry exact approvals across stdio; its server revalidates through ToolRunner and
+executes commands in Docker. Its result provenance is fixed per connection.
 
 Dynamic visible names invalidate old approvals after a reconnect. Trusted
 `Tool.action_identity` metadata identifies the configured target and remote tool
@@ -100,9 +112,13 @@ Raw server exceptions/stderr are not forwarded to model context or settings resp
 - Listing occurs at connect/reconnect, not continuously on server list-change events.
   Disable/re-enable to refresh a changed tool catalog. Settings polls status every
   three seconds; the community presets are not a live registry marketplace.
-- MCP subprocesses are **not OS-sandboxed**. Approval controls messages sent to them,
+- General external MCP subprocesses are **not OS-sandboxed**. Approval controls messages sent to them,
   not all behavior of their underlying software. Only enable software you trust.
   The existing repository warning about incomplete arbitrary-code isolation applies.
+- The bundled terminal's trusted host server only dispatches approved commands to
+  Docker. Its command mount permissions, blocked unsigned calls and isolated
+  interpreter startup have dedicated regression coverage; see TERMINAL_MCP.md for
+  execution/cleanup uncertainty and real-engine validation requirements.
 
 ## Verification
 

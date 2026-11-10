@@ -1,12 +1,16 @@
 import type { McpConfig, ServerView, Suggestion, Community } from "./McpSettings";
+import type { MemoryView, MemoryConfiguration, VaultConfiguration } from "./MemorySettings";
 const DEFAULT_BASE = "http://127.0.0.1:8765";
 const STORAGE_KEY = "ai-eco-backend-url";
 const MODEL_SETTINGS_KEY = "raphael-model-settings";
 
 export interface ModelSettings {
-  provider: "ollama";
+  provider: "ollama" | "openai-compatible";
   endpoint: string;
   model: string;
+  subagent_model: string;
+  review_model: string;
+  tool_mode: "auto" | "native" | "json";
   temperature: number;
   top_p: number;
   top_k: number;
@@ -15,10 +19,17 @@ export interface ModelSettings {
   num_predict: number;
   timeout_s: number;
   think: boolean;
+  stream_output?: boolean;
+  api_key_env?: string;
+  allow_remote?: boolean;
+  allow_personal?: boolean;
+  auto_discover?: boolean;
+  schema_mode?: "json_object" | "json_schema" | "none";
+  fallback_model?: string;
 }
 
 export interface OllamaModelList {
-  provider: "ollama";
+  provider: "ollama" | "openai-compatible";
   endpoint: string;
   connected: boolean;
   models: string[];
@@ -28,6 +39,9 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   provider: "ollama",
   endpoint: "http://127.0.0.1:11434",
   model: "",
+  subagent_model: "",
+  review_model: "",
+  tool_mode: "auto",
   temperature: 0.7,
   top_p: 0.9,
   top_k: 40,
@@ -46,7 +60,7 @@ export function readStoredModelSettings(): ModelSettings | null {
     return {
       ...DEFAULT_MODEL_SETTINGS,
       ...parsed,
-      provider: "ollama",
+      provider: parsed.provider === "openai-compatible" ? "openai-compatible" : "ollama",
       endpoint: typeof parsed.endpoint === "string" ? parsed.endpoint : DEFAULT_MODEL_SETTINGS.endpoint,
       model: typeof parsed.model === "string" ? parsed.model : "",
     };
@@ -116,7 +130,11 @@ export interface TaskView {
   state: string;
   created_at: string;
   completed: boolean;
+  session_id?: string;
 }
+
+export interface ConversationView { session_id: string; title: string; active_task: string | null; created_at: string }
+export interface ConversationMessage { seq: number; task_id: string; created_at: string; message: { role: string; content: string; internal?: boolean; name?: string; tool_calls?: { id: string; name: string; arguments: Record<string, unknown> }[] } }
 
 export interface TaskStatus {
   task_id: string;
@@ -144,6 +162,7 @@ export interface TaskResult {
   timings: Record<string, number>;
   error: string;
   sources?: { title: string; origin: string; url: string }[];
+  termination_unknown?: boolean;
 }
 
 export interface ModelInfo {
@@ -262,6 +281,12 @@ export function makeApi(base: string) {
     mcpServers: () => request<{ servers: ServerView[] }>(safeBase, "/mcp/servers"),
     discoverMcp: () => request<{ discovered: Suggestion[]; warnings: string[]; community: Community[] }>(safeBase, "/mcp/discover"),
     saveMcp: (config: McpConfig) => request<{ servers: ServerView[] }>(safeBase, "/mcp/servers", { method: "POST", body: JSON.stringify(config) }),
+    memoryState: (sessionId: string | null) => request<MemoryView>(safeBase, `/memory${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`),
+    saveMemorySettings: (settings: MemoryConfiguration) => request<MemoryConfiguration>(safeBase, "/settings/memory", { method: "POST", body: JSON.stringify(settings) }),
+    clearWorkingMemory: (sessionId: string) => request<{cleared: boolean}>(safeBase, "/memory/clear", { method: "POST", body: JSON.stringify({session_id: sessionId}) }),
+    forgetMemory: (memoryId: string) => request<{forgotten: boolean}>(safeBase, "/memory/forget", { method: "POST", body: JSON.stringify({memory_id: memoryId}) }),
+    getObsidian: () => request<VaultConfiguration>(safeBase, "/settings/obsidian"),
+    saveObsidian: (settings: VaultConfiguration) => request<VaultConfiguration>(safeBase, "/settings/obsidian", { method: "POST", body: JSON.stringify({enabled: settings.enabled, vault_path: settings.vault_path}) }),
     enableMcp: (id: string) => request<{ servers: ServerView[] }>(safeBase, "/mcp/enable", { method: "POST", body: JSON.stringify({ id, approved: true }) }),
     disableMcp: (id: string) => request<{ servers: ServerView[] }>(safeBase, "/mcp/disable", { method: "POST", body: JSON.stringify({ id }) }),
     health: () => request<{ status: string }>(safeBase, "/health"),
@@ -269,10 +294,19 @@ export function makeApi(base: string) {
     saveModelSettings: (settings: ModelSettings) => request<ModelSettings>(safeBase, "/settings/model", {
       method: "POST", body: JSON.stringify(settings),
     }),
+    discoverModels: (settings: ModelSettings) => request<OllamaModelList>(safeBase, "/settings/model/discover", { method: "POST", body: JSON.stringify(settings) }),
+    checkpoints: (id: string) => request<{id: string; path: string; changed: boolean; can_restore: boolean; restored: boolean}[]>(safeBase, `/tasks/${id}/checkpoints`),
+    restoreCheckpoint: (task: string, checkpoint: string) => request<{restored: boolean}>(safeBase, `/tasks/${task}/checkpoints/${checkpoint}/restore`, {method: "POST", body: "{}"}),
+    draft: (id: string) => request<{ text: string; verified: false }>(safeBase, `/tasks/${id}/draft`),
+    inference: (id: string) => request<{ attempts: Record<string, unknown>[] }>(safeBase, `/tasks/${id}/inference`),
+    learningFeedback: () => request<{ mode: string; proposals: unknown[]; automatic_adoption: boolean }>(safeBase, "/learning/feedback"),
     ollamaModels: (endpoint: string) =>
       request<OllamaModelList>(safeBase, `/settings/ollama/models?endpoint=${encodeURIComponent(endpoint)}`),
-    submitGoal: (goal: string) => request<TaskView>(safeBase, "/tasks", {
-      method: "POST", body: JSON.stringify({ goal }),
+    conversations: () => request<ConversationView[]>(safeBase, "/conversations"),
+    conversationMessages: (id: string) => request<ConversationMessage[]>(safeBase, `/conversations/${encodeURIComponent(id)}/messages`),
+    reconcileConversation: (id: string) => request<{ reconciled: boolean }>(safeBase, `/conversations/${encodeURIComponent(id)}/reconcile`, { method: "POST", body: JSON.stringify({ confirmed_stopped: true }) }),
+    submitGoal: (goal: string, session_id?: string, success_criteria?: { kind: "artifact"; path: string; contains: string; min_bytes: number }[], checkpoint_paths?: string[]) => request<TaskView>(safeBase, "/tasks", {
+      method: "POST", body: JSON.stringify({ goal, session_id, success_criteria, checkpoint_paths }),
     }),
     listTasks: () => request<TaskView[]>(safeBase, "/tasks"),
     getTask: (id: string) => request<TaskView>(safeBase, `/tasks/${id}`),
@@ -280,7 +314,7 @@ export function makeApi(base: string) {
     taskResult: (id: string) => request<TaskResult>(safeBase, `/tasks/${id}/result`),
     cancelTask: (id: string) => request<TaskView>(safeBase, `/tasks/${id}/cancel`, { method: "POST" }),
     taskEvents: (id: string, since = 0) => request<TaskEvent[]>(safeBase, `/tasks/${id}/events?since=${since}`),
-    agentStatus: () => request<{ tasks: Record<string, number>; subagents: { id: string; name: string; status: string }[]; subagent_count: number }>(safeBase, "/agents/status"),
+    agentStatus: () => request<{ tasks: Record<string, number>; subagents: { id: string; name: string; status: string }[]; subagent_count: number; active_subagents?: number }>(safeBase, "/agents/status"),
     awareness: () => request<Record<string, unknown>>(safeBase, "/awareness"),
     models: () => request<ModelInfo[]>(safeBase, "/models"),
     skills: () => request<SkillInfo[]>(safeBase, "/skills"),

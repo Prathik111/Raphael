@@ -226,7 +226,8 @@ def test_18_retention_and_status(store):
     keep = store.store(_cand("Keep me."))
     drop = store.store(_cand("Drop me.", metadata={"retention_days": 0}))
     assert keep.status is MemoryStatus.ACTIVE
-    purged = store.purge_expired()
+    # Zero retention expires at creation, including coarse Windows clock ticks.
+    purged = store.purge_expired(now=drop.created_at)
     assert purged == [drop.id]
     assert store._repo.get(drop.id) is None
     assert store._repo.get(keep.id) is not None

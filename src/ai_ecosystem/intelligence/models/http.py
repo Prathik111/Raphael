@@ -116,10 +116,9 @@ class HttpChatModelProvider(ModelProvider):
         return self._model
 
     def complete(self, request: ModelRequest) -> ModelResponse:
-        messages = []
-        if request.system:
-            messages.append({"role": "system", "content": request.system})
-        messages.append({"role": "user", "content": request.prompt})
+        from ai_ecosystem.intelligence.models.providers import chat_messages
+
+        messages = chat_messages(request)
         payload: dict[str, object] = {
             "model": self._model,
             "messages": messages,
