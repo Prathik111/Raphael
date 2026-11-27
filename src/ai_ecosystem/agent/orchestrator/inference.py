@@ -64,6 +64,22 @@ def fit_request(request: ModelRequest, window: int, multiplier: float = 1.0) -> 
     return request.model_copy(update={"max_tokens": min(request.max_tokens, available)})
 
 
+def _classifiable_schema(schema: Any) -> Any:
+    """Separate schema field names from structured examples and default values."""
+    if not isinstance(schema, dict):
+        return schema
+    result = dict(schema)
+    for keyword, value in schema.items():
+        if keyword in {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"} and isinstance(value, dict):
+            result[keyword] = [[name, _classifiable_schema(child)] for name, child in value.items()]
+        elif keyword in {"items", "additionalProperties", "unevaluatedProperties", "unevaluatedItems",
+                         "contains", "not", "if", "then", "else", "propertyNames"}:
+            result[keyword] = _classifiable_schema(value)
+        elif keyword in {"oneOf", "anyOf", "allOf", "prefixItems"} and isinstance(value, list):
+            result[keyword] = [_classifiable_schema(child) for child in value]
+    return result
+
+
 class FinishingRequired(RuntimeError):
     pass
 
@@ -277,7 +293,13 @@ class InferenceRuntime:
             from ai_ecosystem.security.data_policy import DataPolicy, DataClass
             if self.router.contains_credential(request.model_dump_json()):
                 raise ValueError("Configured credential content is withheld from inference")
-            classification = DataPolicy().classify(request.model_dump())
+            classified = request.model_dump(exclude={"tools", "response_schema"})
+            classified["tools"] = [
+                {**tool.model_dump(), "parameters": _classifiable_schema(tool.parameters)}
+                for tool in request.tools
+            ]
+            classified["response_schema"] = _classifiable_schema(request.response_schema)
+            classification = DataPolicy().classify(classified)
             # Unstructured chat, files and recalled context may contain PII that
             # a key-based detector cannot recognize. Remote chat is conservative.
             if classification is not DataClass.SECRET:
@@ -366,6 +388,8 @@ class InferenceRuntime:
                     status = "TIMED_OUT"
                 elif self.token.cancelled:
                     status = "CANCELLED"
+                elif isinstance(exc, ModelMalformedError):
+                    status = "MALFORMED"
             finally:
                 self.budget.settle(reserved, response, estimate, key, dispatched=dispatched)
                 try:

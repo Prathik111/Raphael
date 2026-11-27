@@ -81,16 +81,30 @@ def test_file_snapshot_detects_same_size_rewrite_with_restored_mtime(tmp_path, m
     path.write_bytes(b"before")
     stamp = path.stat()
     original = os.fdopen
+    original_fstat = os.fstat
+    descriptor_stamp = None
+    rewritten = False
+
+    def stable_fstat(fd):
+        nonlocal descriptor_stamp
+        if descriptor_stamp is None:
+            descriptor_stamp = original_fstat(fd)
+        return descriptor_stamp
+
     class RewriteDuringRead:
         def __init__(self, stream): self.stream = stream
         def __enter__(self): return self
         def __exit__(self, *args): self.stream.close()
         def read(self, limit):
+            nonlocal rewritten
             data = self.stream.read(limit)
-            path.write_bytes(b"after!")
-            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            if not rewritten:
+                path.write_bytes(b"after!")
+                os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                rewritten = True
             return data
     monkeypatch.setattr(os, "fdopen", lambda *a, **k: RewriteDuringRead(original(*a, **k)))
+    monkeypatch.setattr(os, "fstat", stable_fstat)
     with pytest.raises(ValueError, match="changed"):
         read_snapshot(str(tmp_path), "raced.txt")
 

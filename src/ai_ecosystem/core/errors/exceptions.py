@@ -69,6 +69,10 @@ class ModelMalformedError(ModelError):
     """The provider returned output that failed structured validation."""
 
 
+class ModelOutputRejectedError(ModelMalformedError):
+    """The provider refused to return its generated tool call or structured output."""
+
+
 class NoSuitableModelError(ModelError):
     """The router found no provider satisfying the requirements."""
 

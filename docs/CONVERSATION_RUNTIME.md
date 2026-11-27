@@ -21,12 +21,19 @@ file checkpoints are specified in [PROVIDER_CONFIGURATION.md](PROVIDER_CONFIGURA
 Each turn reconstructs an ordered transcript, asks the model for the next action,
 executes validated proposals through ToolRunner, then feeds observed results back
 to the model. Native function calls are preferred. Settings can force one-action
-JSON output for models with unreliable native tools. Automatic mode switches once
-to JSON after unsupported/malformed native tooling or a server HTTP 500; the failed
-inference never executes proposals. JSON output defaults to a compact action/tool
-grammar; full argument validation remains at ToolRunner. Strict tool-specific
-generation schemas remain available through `compact_json=False`. Malformed/truncated output executes nothing and
-receives a bounded correction. Switching protocols requires a fresh action.
+JSON output for models with unreliable native tools. Automatic mode starts with
+schema-constrained actions for the evaluated `qwen3.5:0.8b` Ollama model. Explicit
+Native mode remains selectable. The prompt describes only exposed tool behavior,
+and tool-free JSON requests constrain the action to an answer. In Automatic mode,
+native requests switch to JSON once after unsupported or malformed native tooling
+or a server HTTP 500. Repeated provider-rejected native tool output also switches
+to a fresh JSON action after the bounded native repair attempts. The failed
+inference never executes proposals. JSON output
+normally uses a compact action grammar. When Auto prefers JSON over native tools
+and exposes a single tool, it retains that tool's full schema for generation.
+ToolRunner validates arguments in either case. `compact_json=False` also selects
+strict generation schemas. Malformed or truncated output receives a bounded
+correction, and switching protocols requires a fresh action.
 The canonical validator accepts a bounded, reference-free JSON Schema 2020-12
 subset for built-ins and MCP tools. References (including local references), regex
 keywords, legacy dependencies and dialect overrides fail closed before authorization;
@@ -86,6 +93,13 @@ authorizing discovered tools or preventing legitimate file tasks. Explicit child
 allow-lists remain their scope. Tool-call messages record the calls and observed
 results rather than speculative model narration; old tool-planning narration is
 excluded from model context. Final answers still render as ordinary chat messages.
+Connected MCP tools whose names indicate observation and strongly match the
+current task are offered on the first model round. Other MCP tools remain
+discoverable through `agent.tools`. Ranking uses bounded name, description and
+capability terms; it is not a semantic understanding guarantee. Offering a schema
+does not grant a tool call; ToolRunner and exact-action approval remain mandatory.
+The tool catalog returns matched tools and category names instead of an arbitrary
+first eight on an unhelpful query.
 
 ## Durable conversations and recovery
 
@@ -216,12 +230,33 @@ promoted to universal `PASSED`. General semantic outcome verification, browser
 state checks and artifact-specific test execution are not implemented here.
 
 `agent.tools` discovers tool schemas, including enabled MCP tools, and admits them
-on the next model round. MCP configuration discovery and community presets remain
+on the next model round. The connected community Filesystem preset's filename
+search and allowed-directory listing are also offered on the first round of an
+explicit root file lookup. Both follow the normal exact-action approval path.
+Explicit root filename lookups can use the built-in `filesystem.search` tool
+with folder IDs from **Settings → File search**. It requires exact-action approval
+and returns observed paths, labeled spelling suggestions, and a partial-search
+indicator. It needs no MCP server and never reads or executes file contents.
+For a request such as `find seb file in my pc`, the model chooses the search
+query and tool, receives the observation, and decides whether to refine the
+search or answer. An explicit folder name limits the available built-in scopes.
+If a model answers before using an available search tool, the runtime gives it
+one chance to correct the omission, then fails the turn explicitly.
+This requires a successful, current-turn file-search observation. An unrelated
+tool call or a failed/denied search does not satisfy the requirement. The same
+bounded repair/failure rule applies to explicit web-search requests, which need
+a successful `web.search` observation. For other requests, the model still
+decides whether web research is useful. These narrow retrieval checks do not
+verify the general meaning or completeness of an answer.
+Explicit host-folder lookups without an eligible built-in scope or connected
+MCP receive setup instructions before inference.
+MCP configuration discovery and community presets remain
 inert until the operator enables the server. Every tool retains its independent
 authorization and replay identity.
 
 `agent.delegate` now runs a real independent model/observation loop in a child
-session. The operator-defined researcher has a read/research allow-list, its own
+session. The default researcher and workspace analyst have separate read/research
+and confined-workspace allow-lists, their own
 strict authorizer, the shared approval store and the shared durable ledger. It
 cannot recursively delegate or acquire tools outside its scope. The parent must
 provide necessary context explicitly; the child does not inherit the parent's
@@ -242,9 +277,10 @@ usage learning creates reviewable hints without adopting them automatically.
 
 `python -m ai_ecosystem.bench.agent_eval --model MODEL --tool-mode json`
 uses a temporary database, real routing/authorization/ledger, the local clock and
-a harmless lookup, isolated artifact write and synthetic research fixture. Seven
+a harmless lookup, isolated artifact write and synthetic research fixture. Nine
 cases check actual tool feedback, follow-up memory, exact recovery sequence, file
-properties and observed citations. Only remember/follow-up share a session.
+properties, explicit web-search omission, implicit research selection and observed
+citations. Only remember/follow-up share a session.
 Reports include tool traces and inference stages/usage; failed cases give a nonzero
 CLI exit status. It makes live local model requests, not live web requests or privileged
 tool calls. `--output report.json` saves case-level replies and round/call/timing

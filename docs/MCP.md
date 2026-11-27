@@ -5,6 +5,9 @@ tool registry and execution boundary; the model never calls an MCP client direct
 
 ## Desktop workflow
 
+**Settings → File search** supports built-in filename lookup in user-selected
+local folders. The community Filesystem server below is a separate option.
+
 Open **Settings → MCP tools**. Known configuration locations are scanned automatically
 when Settings opens; **Discover** repeats the scan. Discovered entries are suggestions,
 never permission to execute code. Review an entry or choose a community preset, save
@@ -13,16 +16,28 @@ software with your account's access. Enabling also consents to sending non-crede
 tool arguments to that server; individual calls still require exact-action approval.
 
 Enabled servers are reconnected after a runtime restart. Their tools are listed and
-registered automatically, then included in the planner's tool reference for new tasks.
+registered automatically for discovery by the agent. When a root user asks to locate
+a file, a connected community Filesystem preset's search and allowed-directory tools
+are included in the initial tool list.
+An explicit lookup outside the workspace shows built-in setup instructions
+when no eligible local search folder or MCP tools are available.
 An **Approve once / Deny** panel appears for proposed calls, including calls waiting
 when you navigate away or reload. Successful text responses are shown in the chat as
 external tool responses. They are evidence, not instructions or proof of external state.
 
-The community presets cover Fetch (`uvx mcp-server-fetch`), Memory, and Filesystem
-(`npx -y @modelcontextprotocol/server-memory` and `server-filesystem`). Filesystem
-needs an allowed directory added to its arguments. These are starting configurations,
-not audited/pinned software releases. You can add other community servers using their
-documented executable and a JSON argument list. No package is installed during discovery.
+The community presets cover Fetch, Memory, and Filesystem. For **Filesystem**,
+select **Configure**, enter one absolute path per line in **Allowed folders**,
+and select **Save Filesystem folders**. This saves a disabled entry and opens
+the connection review. Confirm the review and select **Enable and discover
+tools**. To return to a saved entry later, select **Enable** on that entry.
+**Save model settings** applies provider settings only.
+Multiple folders are supported. The server's search tool matches filenames
+recursively inside the selected folders when given a recursive glob. On Windows,
+Raphael launches the installed npm JavaScript entry point with Node when `npx`
+resolves to a batch shim. The preset requires Node.js with npm. These are starting
+configurations for third-party packages. No package is installed during discovery.
+See the [reference Filesystem server](https://github.com/modelcontextprotocol/servers/blob/main/src/filesystem/README.md)
+for its commands and folder behavior.
 
 ## Discovery locations
 

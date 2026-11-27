@@ -15,6 +15,7 @@ from ai_ecosystem.core.models.domain import Tool, ToolResult
 from ai_ecosystem.core.persistence.conversations import ConversationStore
 from ai_ecosystem.core.runtime import AgentRuntime
 from ai_ecosystem.intelligence.models.ollama import OllamaModelProvider, OllamaSettings
+from ai_ecosystem.intelligence.models.providers import ModelProvider
 from ai_ecosystem.intelligence.router.router import ModelRouter, ProviderProfile
 from ai_ecosystem.security.policy.engines import (
     AuthorizationManager,
@@ -23,6 +24,7 @@ from ai_ecosystem.security.policy.engines import (
     RiskContext,
 )
 from ai_ecosystem.core.models.enums import RiskLevel
+from ai_ecosystem.security.data_policy import DataClass
 from ai_ecosystem.tools.local.clock import clock_tools
 from ai_ecosystem.tools.registry.execution_ledger import ExecutionLedger
 from ai_ecosystem.tools.registry.registry import ToolRegistry
@@ -34,16 +36,22 @@ def evaluate(
     tool_mode: Literal["auto", "native", "json"] = "auto",
     timeout: float = 60,
     case_names: set[str] | None = None,
+    provider_override: ModelProvider | None = None,
+    provider_profile: ProviderProfile | None = None,
 ) -> dict:
     records = []
-    known_cases = {"clock", "remember", "followup", "observation", "recovery", "artifact", "research"}
+    known_cases = {"clock", "remember", "followup", "observation", "recovery", "artifact",
+                   "research", "explicit_web", "implicit_research"}
     if case_names is not None and (not case_names or case_names - known_cases):
         raise ValueError("Select one or more known evaluation cases")
     with tempfile.TemporaryDirectory(prefix="raphael-agent-eval-") as folder:
         runtime = AgentRuntime(str(Path(folder) / "eval.db"))
         store, registry, router = ConversationStore(runtime.db), ToolRegistry(), ModelRouter()
-        provider = OllamaModelProvider(OllamaSettings(model=model, think=False, num_predict=768))
-        router.register(provider, ProviderProfile(provider_id=provider.provider_id, local=True))
+        provider = provider_override or OllamaModelProvider(OllamaSettings(model=model, think=False, num_predict=768))
+        router.register(provider, provider_profile or ProviderProfile(
+            provider_id=provider.provider_id, local=provider_override is None,
+            data_classes={DataClass.PUBLIC, DataClass.INTERNAL},
+        ))
         trace: dict[str, list[dict]] = {}
 
         def register(tool, handler):
@@ -102,6 +110,19 @@ def evaluate(
                     ]
                 },
             ),
+        )
+        register(
+            Tool(
+                name="web.search", observation_only=True,
+                description="Search public web sources for a concrete subject in this synthetic evaluation.",
+                input_schema={"required": ["query"], "properties": {"query": "string"}},
+            ),
+            lambda _: ToolResult(success=True, output={
+                "sources": [{
+                    "url": "https://evidence.test/nimbus", "title": "Nimbus reference",
+                    "content": "Nimbus is blue.", "evidence_type": "page_text",
+                }]
+            }),
         )
         agent = ConversationAgent(
             runtime,
@@ -163,6 +184,8 @@ def evaluate(
                 "blue",
                 1,
             ),
+            ("explicit_web", "Web search for Nimbus color and cite the observed source.", "blue", 1),
+            ("implicit_research", "What color is Nimbus? Use evidence when needed.", "blue", 1),
         ]
         try:
             for name, prompt, expected, minimum_calls in cases:
@@ -172,6 +195,7 @@ def evaluate(
                     "clock": {"system.date"}, "remember": set(), "followup": set(),
                     "observation": {"eval.lookup"}, "recovery": {"eval.lookup"},
                     "artifact": {"eval.write"}, "research": {"eval.research"},
+                    "explicit_web": {"web.search"}, "implicit_research": {"eval.research"},
                 }
                 agent.allowed_tools = scopes[name]
                 task, _ = runtime.manager.create_task(name, prompt)
@@ -220,6 +244,17 @@ def evaluate(
                         and "https://evidence.test/nimbus" in result.reply
                         and result.verification_status == "EVIDENCE_REVIEWED"
                     )
+                if name == "explicit_web":
+                    passed = (
+                        passed and bool(actual_trace) and actual_trace[0]["tool"] == "web.search"
+                        and "https://evidence.test/nimbus" in result.reply
+                        and result.verification_status == "EVIDENCE_REVIEWED"
+                    )
+                if name == "implicit_research":
+                    passed = (
+                        passed and bool(actual_trace) and actual_trace[0]["tool"] == "eval.research"
+                        and result.verification_status == "EVIDENCE_REVIEWED"
+                    )
                 records.append(
                     {
                         "case": name,
@@ -255,7 +290,7 @@ def main() -> None:
     parser.add_argument("--tool-mode", choices=("auto", "native", "json"), default="auto")
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("--output")
-    parser.add_argument("--cases", help="Comma-separated case names; default runs all seven")
+    parser.add_argument("--cases", help="Comma-separated case names; default runs all nine")
     args = parser.parse_args()
     result = evaluate(
         args.model, args.tool_mode, args.timeout, set(args.cases.split(",")) if args.cases else None

@@ -95,7 +95,37 @@
   align-items: stretch;
   gap: 8px;
 }
-.settings-inline input { flex: 1; }
+.settings-inline input,
+.settings-inline select { flex: 1; }
+.settings-panel .settings-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 14px 0 7px;
+  color: rgba(207, 228, 245, .84);
+  font-size: 12px;
+  letter-spacing: normal;
+  line-height: 1.4;
+  text-transform: none;
+  cursor: pointer;
+}
+.settings-panel .settings-toggle input {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  flex: 0 0 17px;
+  margin: 0;
+  padding: 0;
+  accent-color: #9ee7ff;
+}
+.settings-chat-consent {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(124, 204, 255, .26);
+  border-radius: 10px;
+}
+.settings-panel .settings-chat-consent .settings-toggle { margin: 0 0 5px; }
+.settings-chat-consent small { color: rgba(207, 228, 245, .72); }
 .check-button {
   flex: 0 0 auto;
   min-width: 82px;
@@ -167,6 +197,7 @@
   overflow-wrap: anywhere;
   z-index: 4;
 }
+.provider-connection-error button { margin-left: 6px; padding: 4px 9px; pointer-events: auto; }
 
 /* A single conversation column beside the sidebar. */
 .raphael-app { --sidebar-width: 270px; --conversation-width: min(740px, calc(100% - 48px)); }
@@ -203,3 +234,4 @@
 .approval-panel pre { max-height: 160px; overflow: auto; }
 
 .save:disabled { opacity: .45; cursor: not-allowed; }
+.result-assurance{display:block;margin:0 0 18px 44px;color:rgba(203,230,248,.56);font-size:11px;line-height:1.5}

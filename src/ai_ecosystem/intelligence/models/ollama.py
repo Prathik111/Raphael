@@ -182,6 +182,12 @@ class OllamaModelProvider(ModelProvider):
     def model(self) -> str:
         return self._model
 
+    @property
+    def prefers_native_tools(self) -> bool:
+        # Our live evaluation found schema-constrained actions more reliable
+        # with this specific model. Explicit Native mode is still available.
+        return self.model.casefold() != "qwen3.5:0.8b"
+
     def list_models(self, timeout_s: float = 2.0) -> list[str]:
         return list_ollama_models(self._endpoint, timeout_s=timeout_s)
 

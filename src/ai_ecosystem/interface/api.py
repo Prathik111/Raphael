@@ -13,6 +13,9 @@ from collections.abc import Callable
 
 from ai_ecosystem.core.errors.exceptions import (
     AiEcosystemError,
+    ModelError,
+    ModelMalformedError,
+    ModelUnavailableError,
     ResourceNotFoundError,
 )
 from ai_ecosystem.core.events.bus import Event
@@ -22,6 +25,7 @@ from ai_ecosystem.core.runtime import state_machine as sm
 from ai_ecosystem.core.runtime.task_manager import AgentRuntime
 
 MAX_GOAL_CHARS = 4_000
+_MODEL_STATUS_FIELDS = {"settings_persisted", "groq_credential_configured", "startup_error"}
 
 
 class ApiError(AiEcosystemError):
@@ -30,6 +34,14 @@ class ApiError(AiEcosystemError):
     def __init__(self, code: str, message: str) -> None:
         self.code = code
         super().__init__(f"{code}: {message}")
+
+
+class ProviderConnectionError(ApiError):
+    """A controlled connection-check failure safe to return to the desktop."""
+
+    def __init__(self, message: str) -> None:
+        self.public_message = message
+        super().__init__("unavailable", message)
 
 
 class RuntimeAPI:
@@ -47,6 +59,7 @@ class RuntimeAPI:
         approvals: Any | None = None,
         model_settings_getter: Callable[[], dict[str, Any]] | None = None,
         model_settings_setter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+        model_agent_checker: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         ollama_checker: Callable[[str], dict[str, Any]] | None = None,
         mcp: Any = None,
         subagents: Any = None,
@@ -56,6 +69,8 @@ class RuntimeAPI:
         checkpoints: Any = None,
         memory_layers: Any = None,
         obsidian: Any = None,
+        chat_permission_error: Callable[[], str] | None = None,
+        file_search: Any = None,
     ) -> None:
         self._runtime = runtime
         self._dispatch = dispatch
@@ -67,6 +82,7 @@ class RuntimeAPI:
         self._approvals = approvals
         self._model_settings_getter = model_settings_getter
         self._model_settings_setter = model_settings_setter
+        self._model_agent_checker = model_agent_checker
         self._ollama_checker = ollama_checker
         self._mcp = mcp
         self._subagents = subagents
@@ -75,6 +91,16 @@ class RuntimeAPI:
         self._feedback = feedback
         self._checkpoints = checkpoints
         self._memory_layers, self._obsidian = memory_layers, obsidian
+        self._chat_permission_error = chat_permission_error
+        self._file_search = file_search
+
+    def file_search_settings(self, payload: Any = None) -> dict:
+        if self._file_search is None:
+            raise ApiError("unsupported", "Built-in file search is unavailable")
+        try:
+            return self._file_search.settings() if payload is None else self._file_search.configure(payload)
+        except (ValueError, TypeError, OSError):
+            raise ApiError("malformed_request", "Choose existing local folders by their full paths. Whole drives, links and hidden folders are excluded.") from None
 
     def memory_action(self, action: str, payload: Any = None) -> dict:
         if self._memory_layers is None:
@@ -104,6 +130,8 @@ class RuntimeAPI:
 
     def mcp_action(self, action: str, payload: Any = None) -> dict:
         """Operator configuration only; there is deliberately no direct tool-call route."""
+        from ai_ecosystem.tools.mcp.config import FilesystemFoldersRequiredError
+
         if self._mcp is None:
             raise ApiError("unsupported", "MCP is not available in this runtime")
         try:
@@ -126,6 +154,8 @@ class RuntimeAPI:
             raise ValueError("Unknown MCP action")
         except ApiError:
             raise
+        except FilesystemFoldersRequiredError as exc:
+            raise ApiError("malformed_request", str(exc)) from None
         except (ValueError, TypeError):
             # Pydantic errors include the original input, which may contain a credential.
             raise ApiError("malformed_request", "Invalid MCP configuration or action. Use a unique id, direct executable or secure URL, and environment variable names only.") from None
@@ -163,6 +193,8 @@ class RuntimeAPI:
             rows = self._runtime.db.query("SELECT parent_id FROM conversations WHERE id=?", (session_id,))
             if rows and rows[0][0] is not None:
                 raise ApiError("malformed_request", "Continue a child through delegation in its parent conversation")
+        if self._chat_permission_error is not None and (message := self._chat_permission_error()):
+            raise ApiError("forbidden", message)
         task, context = self._runtime.manager.create_task(goal.strip(), goal.strip())
         if criteria:
             context.metadata["success_criteria"] = criteria
@@ -394,9 +426,12 @@ class RuntimeAPI:
             counts[task.state.value] = counts.get(task.state.value, 0) + 1
         agents = []
         if self._subagents is not None:
+            registry = self._subagents
+            if not callable(getattr(registry, "list", None)):
+                registry = registry._agents  # noqa: SLF001 - legacy manager adapter
             agents = [
                 {"id": item.id, "name": item.name, "status": item.status.value}
-                for item in self._subagents._agents.list()  # noqa: SLF001 - redacted read-only view
+                for item in registry.list()
             ]
         result: dict[str, Any] = {"tasks": counts}
         if self._subagents is not None:
@@ -435,7 +470,7 @@ class RuntimeAPI:
         }
 
     def get_model_settings(self) -> dict[str, Any]:
-        """Return non-secret model-provider settings for the desktop UI."""
+        """Return non-secret model settings and startup status for the desktop UI."""
         if self._model_settings_getter is None:
             from ai_ecosystem.intelligence.models.ollama import OllamaSettings
 
@@ -443,28 +478,55 @@ class RuntimeAPI:
         return self._model_settings_getter()
 
     def update_model_settings(self, settings: Any) -> dict[str, Any]:
-        """Validate and apply provider settings to the active model router."""
+        """Validate, persist and apply provider settings to the active model router."""
+        from ai_ecosystem.intelligence.models.compatible import GroqConfigurationError
+
         if not isinstance(settings, dict):
             raise ApiError("malformed_request", "model settings must be a JSON object")
         if self._model_settings_setter is None:
             raise ApiError("unsupported", "runtime model settings are not configurable")
         try:
-            return self._model_settings_setter(settings)
+            return self._model_settings_setter({k: v for k, v in settings.items() if k not in _MODEL_STATUS_FIELDS})
         except ApiError:
             raise
+        except GroqConfigurationError as exc:
+            raise ProviderConnectionError(str(exc)) from None
         except (TypeError, ValueError):
             raise ApiError("malformed_request", "Invalid provider settings; check endpoint, model, credential variable and remote permission. Ollama requires loopback endpoints.") from None
 
     def discover_models(self, settings: Any) -> dict:
-        from ai_ecosystem.intelligence.models.compatible import CompatibleSettings, discover_models
+        from ai_ecosystem.intelligence.models.compatible import CompatibleSettings, GroqConfigurationError, discover_models
+
         try:
             if not isinstance(settings, dict):
                 raise ValueError("Settings must be an object")
             if settings.get("provider", "ollama") == "ollama":
                 return self.check_ollama(settings.get("endpoint", "http://127.0.0.1:11434"))
-            return discover_models(CompatibleSettings.model_validate(settings))
+            provider_settings = {k: v for k, v in settings.items() if k not in _MODEL_STATUS_FIELDS}
+            return discover_models(CompatibleSettings.model_validate(provider_settings))
+        except GroqConfigurationError as exc:
+            raise ProviderConnectionError(str(exc)) from None
+        except ModelError:
+            if settings.get("provider") == "groq":
+                raise ProviderConnectionError("Could not list Groq models. Check your API key and connection, or enter a model ID manually.") from None
+            raise
         except (TypeError, ValueError):
             raise ApiError("malformed_request", "Invalid discovery settings; review endpoint and remote permission") from None
+
+    def check_model_agent(self, settings: Any) -> dict[str, Any]:
+        """Run harmless, temporary agent cases against a selected model."""
+        if not isinstance(settings, dict):
+            raise ApiError("malformed_request", "model settings must be a JSON object")
+        if self._model_agent_checker is None:
+            raise ApiError("unsupported", "Agent readiness check is unavailable")
+        try:
+            return self._model_agent_checker({k: v for k, v in settings.items() if k not in _MODEL_STATUS_FIELDS})
+        except ApiError:
+            raise
+        except (TypeError, ValueError):
+            raise ApiError("malformed_request", "Invalid model settings for agent readiness check") from None
+        except ModelError:
+            raise ProviderConnectionError("The model could not complete the agent readiness check.") from None
 
     def task_draft(self, task_id: str) -> dict:
         self._require(task_id)
@@ -488,8 +550,12 @@ class RuntimeAPI:
             raise
         except ValueError as exc:
             raise ApiError("malformed_request", str(exc)) from exc
-        except Exception as exc:
-            raise ApiError("unavailable", str(exc)) from exc
+        except ModelUnavailableError:
+            raise ProviderConnectionError("Ollama is unreachable. Start Ollama and check its endpoint.") from None
+        except ModelMalformedError:
+            raise ProviderConnectionError("Ollama returned an invalid model list. Check that the endpoint is an Ollama server.") from None
+        except Exception:
+            raise ApiError("unavailable", "Ollama connection check failed") from None
 
     def get_models(self) -> list[dict[str, Any]]:
         """Provider ids + capabilities only (never credentials)."""

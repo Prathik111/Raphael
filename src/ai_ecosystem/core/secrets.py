@@ -2,8 +2,8 @@
 
 Rules enforced by construction and tests:
 
-* secrets come from a SecretsProvider (environment in production,
-  in-memory dicts in tests) -- never source code, never the frontend;
+* configured values come from the environment, Windows Credential Manager,
+  or test fixtures. Desktop entry sends a Groq key to native storage via IPC;
 * secret values never enter logs, events, prompts, or error messages
   (use :func:`redact` before emitting anything user-visible);
 * secret-looking payload keys are masked wherever they appear.
@@ -12,6 +12,7 @@ Rules enforced by construction and tests:
 from __future__ import annotations
 
 import os
+import sys
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -34,6 +35,27 @@ class SecretsProvider(ABC):
 
 class CredentialError(Exception):
     """A credential is missing (message names the key, never the value)."""
+
+
+def read_groq_credential() -> str | None:
+    """Read the current Windows user's Raphael Groq credential, if present."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import win32cred
+        import pywintypes
+    except ImportError:
+        raise CredentialError("Windows Credential Manager support is unavailable.") from None
+    try:
+        entry = win32cred.CredRead("Raphael:Groq", win32cred.CRED_TYPE_GENERIC, 0)
+    except pywintypes.error as exc:
+        if exc.winerror == 1168:  # ERROR_NOT_FOUND
+            return None
+        raise CredentialError("Windows Credential Manager could not read the Groq key.") from None
+    try:
+        return entry["CredentialBlob"].decode("ascii")
+    except (AttributeError, KeyError, UnicodeError):
+        raise CredentialError("The saved Groq key could not be read. Save a new key in Settings.") from None
 
 
 class EnvSecretsProvider(SecretsProvider):
@@ -63,6 +85,7 @@ _SECRET_HINTS = ("key", "token", "secret", "password", "credential", "private")
 # High-confidence secret *values* (independent of their keys).
 _VALUE_PATTERNS = (
     r"sk-[A-Za-z0-9]{8,}",
+    r"gsk_[A-Za-z0-9]{16,}",
     r"ghp_[A-Za-z0-9]{8,}",
     r"gho_[A-Za-z0-9]{8,}",
     r"AKIA[0-9A-Z]{16}",

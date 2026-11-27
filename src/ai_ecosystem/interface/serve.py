@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import logging
 import os
 import secrets
+import sys
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,6 +18,7 @@ from ai_ecosystem.agent.orchestrator import AgentConfig, SingleAgent
 from ai_ecosystem.agent.orchestrator.conversation import ConversationAgent, LoopOptions
 from ai_ecosystem.core.persistence.conversations import ConversationStore
 from ai_ecosystem.tools.local.agent_tools import conversation_tools
+from ai_ecosystem.tools.local.file_search import LocalFileSearch
 from ai_ecosystem.tools.local.web_fetch import web_fetch_tools, web_guard
 from ai_ecosystem.agent.multi.definitions import AgentDefinition, AgentStatus
 from ai_ecosystem.agent.multi.manager import AgentRegistry
@@ -30,6 +33,7 @@ from ai_ecosystem.core.persistence import (
     SqliteSkillRepository,
 )
 from ai_ecosystem.core.runtime import AgentRuntime
+from ai_ecosystem.core.secrets import looks_like_secret_value
 from ai_ecosystem.intelligence import (
     MockModelProvider,
     ModelProvider,
@@ -44,7 +48,14 @@ from ai_ecosystem.intelligence.models.ollama import (
     check_ollama,
     list_ollama_models,
 )
-from ai_ecosystem.intelligence.models.compatible import CompatibleSettings, CompatibleModelProvider, discover_models, local_endpoint
+from ai_ecosystem.intelligence.models.compatible import (
+    CompatibleModelProvider,
+    CompatibleSettings,
+    GroqConfigurationError,
+    discover_models,
+    groq_credential_configured,
+    local_endpoint,
+)
 from ai_ecosystem.interface.api import ApiError, RuntimeAPI
 from ai_ecosystem.interface.server import LocalHttpServer
 from ai_ecosystem.personalization.memory import MemoryStore
@@ -94,6 +105,7 @@ class Stack:
     auth_token: str | None = None
     dispatcher: BoundedDispatcher | None = None
     mcp: MCPManager | None = None
+    shutdown_token: CancellationToken = field(default_factory=CancellationToken)
 
 
 class BoundedDispatcher:
@@ -104,6 +116,7 @@ class BoundedDispatcher:
 
         self._queue: queue.Queue = queue.Queue(maxsize=max(0, max_queued))
         self._stopped = threading.Event()
+        self._intake_lock = threading.Lock()
         self._workers = [
             threading.Thread(target=self._loop, daemon=True, name=f"agent-worker-{i}")
             for i in range(max(1, max_workers))
@@ -118,15 +131,18 @@ class BoundedDispatcher:
     def submit(self, task_id: str, fn: Any) -> None:
         import queue
 
-        try:
-            self._queue.put_nowait((task_id, fn))
-        except queue.Full:
-            raise ApiError("queue_full", "agent queue is full; try again later") from None
+        with self._intake_lock:
+            if self._stopped.is_set():
+                raise ApiError("unavailable", "Raphael is shutting down")
+            try:
+                self._queue.put_nowait((task_id, fn))
+            except queue.Full:
+                raise ApiError("queue_full", "agent queue is full; try again later") from None
 
     def _loop(self) -> None:
         import queue
 
-        while not self._stopped.is_set():
+        while not self._stopped.is_set() or not self._queue.empty():
             try:
                 _, fn = self._queue.get(timeout=0.2)
             except queue.Empty:
@@ -138,13 +154,15 @@ class BoundedDispatcher:
             finally:
                 self._queue.task_done()
 
-    def shutdown(self, timeout_s: float = 10.0) -> None:
+    def shutdown(self, timeout_s: float = 10.0) -> bool:
         import time
 
-        self._stopped.set()
+        with self._intake_lock:
+            self._stopped.set()
         deadline = time.monotonic() + min(max(timeout_s, 0.0), 60.0)
         for worker in self._workers:
             worker.join(max(0.0, deadline - time.monotonic()))
+        return not any(worker.is_alive() for worker in self._workers)
 
 
 def load_or_create_token(path: str) -> str:
@@ -278,6 +296,19 @@ def build_stack(
     if researcher.name == "Research specialist" and researcher.allowed_tools == ["web.search"]:
         researcher.allowed_tools = ["web.search", "web.fetch", "filesystem.read", "filesystem.list", "system.date"]
         subagents._table.update(researcher)
+    workspace_reader = subagents.lookup("workspace_reader")
+    if workspace_reader is None:
+        workspace_reader = subagents.register(
+            AgentDefinition(
+                id="workspace_reader", name="Workspace analyst", role="workspace",
+                description="Inspects allowed workspace files and verifies bounded file properties.",
+                capabilities=["workspace inspection", "file analysis"],
+                allowed_tools=["filesystem.read", "filesystem.list", "filesystem.exists",
+                               "agent.verify", "agent.history"],
+            )
+        )
+    if workspace_reader.status is AgentStatus.CREATED:
+        subagents.set_status(workspace_reader.id, AgentStatus.READY)
     floor = {
         "LOW": RiskLevel.LOW,
         "MEDIUM": RiskLevel.MEDIUM,
@@ -314,7 +345,14 @@ def build_stack(
         sandbox_profiles = {"terminal": SandboxProfile(name="terminal", fs_root=workspace, max_processes=64, timeout_s=120)}
     runner = ToolRunner(registry, authorizer, bus, sandbox=sandbox, sandbox_profiles=sandbox_profiles, execution_ledger=execution_ledger)
     mcp = MCPManager(registry, runtime.db, workspace, terminal_backend=sandbox)
-    router, providers, model_configured = build_router()
+    saved_settings = runtime.db.query("SELECT value FROM meta WHERE key='model_settings'")
+    settings_persisted = bool(saved_settings)
+    if settings_persisted:
+        router = ModelRouter()
+        providers: list[ModelProvider] = []
+        model_configured = False
+    else:
+        router, providers, model_configured = build_router()
     model_state = {"configured": model_configured}
     active_model_settings = (
         providers[0].settings.model_dump()
@@ -323,13 +361,39 @@ def build_stack(
     )
 
     model_lock = threading.RLock()
+    startup_error = ""
+    consent_error = ""
+
+    def chat_permission_error() -> str:
+        with model_lock:
+            return consent_error
 
     def get_model_settings() -> dict[str, Any]:
         with model_lock:
-            return dict(active_model_settings)
+            return {
+                **active_model_settings,
+                "settings_persisted": settings_persisted,
+                "groq_credential_configured": groq_credential_configured(),
+                "startup_error": startup_error or consent_error,
+            }
+
+    def validate_settings(raw_settings: dict[str, Any]) -> OllamaSettings | CompatibleSettings:
+        kind = OllamaSettings if raw_settings.get("provider", "ollama") == "ollama" else CompatibleSettings
+        settings = kind.model_validate(raw_settings)
+        if any(looks_like_secret_value(value) for value in settings.model_dump().values()):
+            raise ValueError("Invalid model settings")
+        return settings
 
     def provider_entries(settings):
         factory = CompatibleModelProvider if isinstance(settings, CompatibleSettings) else OllamaModelProvider
+        primary = factory(settings)
+        if isinstance(primary, CompatibleModelProvider) and any(
+            primary.contains_credential(value) for value in (
+                settings.endpoint, settings.model, settings.subagent_model,
+                settings.review_model, settings.fallback_model,
+            ) if value
+        ):
+            raise ValueError("Invalid model settings")
         local = not isinstance(settings, CompatibleSettings) or local_endpoint(settings.endpoint)
         classes = set(DataClass) if local else {DataClass.PUBLIC, DataClass.INTERNAL}
         if isinstance(settings, CompatibleSettings) and settings.allow_personal:
@@ -339,8 +403,10 @@ def build_stack(
                            ("review", settings.review_model), ("fallback", settings.fallback_model)):
             if role and not name:
                 continue
-            provider = factory(settings.model_copy(update={"model": name}))
+            provider = primary
             if role:
+                provider = (primary.for_model(name) if isinstance(primary, CompatibleModelProvider)
+                            else OllamaModelProvider(settings.model_copy(update={"model": name})))
                 provider.provider_id += ":" + role
             entries.append((provider, ProviderProfile(provider_id=provider.provider_id,
                 local=local, trusted=not local, data_classes=classes, retains_data=not local,
@@ -356,22 +422,78 @@ def build_stack(
         for role in ("subagent", "review", "fallback"):
             setattr(loop_options, f"{role}_provider_id", prefix + ":" + role if getattr(settings, role + "_model") else None)
 
+    def apply_settings(settings, entries) -> None:
+        nonlocal active_model_settings, startup_error, consent_error
+        router.replace(entries)
+        providers[:] = [provider for provider, _ in entries]
+        active_model_settings = settings.model_dump()
+        startup_error = ""
+        consent_error = ""
+        if (settings.model and isinstance(settings, CompatibleSettings)
+                and not entries[0][1].local and not settings.allow_personal):
+            destination = "Groq" if settings.provider == "groq" else "this provider"
+            consent_error = f"To chat, enable “Allow chat context to be sent to {destination}” in Settings, then save."
+        model_state["configured"] = bool(settings.model) and not consent_error
+        configure_roles(settings)
+
     def set_model_settings(raw_settings: dict[str, Any]) -> dict[str, Any]:
-        settings = (CompatibleSettings if raw_settings.get("provider") == "openai-compatible" else OllamaSettings).model_validate(raw_settings)
+        nonlocal settings_persisted
+        if_unsaved = raw_settings.get("if_unsaved") is True
+        with model_lock:
+            if if_unsaved and settings_persisted:
+                return dict(active_model_settings)
+        settings = validate_settings({key: value for key, value in raw_settings.items() if key != "if_unsaved"})
+        if settings.provider == "groq" and not settings.model:
+            raise ApiError("malformed_request", "Choose a Groq chat model from the list or enter its model ID.")
         if not settings.model and settings.auto_discover:
             available = (discover_models(settings)["models"] if isinstance(settings, CompatibleSettings)
                          else list_ollama_models(settings.endpoint))
             if available:
                 settings.model = available[0]
+                settings = validate_settings(settings.model_dump())
         entries = provider_entries(settings)
         with model_lock:
-            router.replace(entries)
-            providers[:] = [provider for provider, _ in entries]
-            active_model_settings.clear()
-            active_model_settings.update(settings.model_dump())
-            model_state["configured"] = bool(settings.model)
-            configure_roles(settings)
+            if if_unsaved and settings_persisted:
+                return dict(active_model_settings)
+            runtime.db.write("INSERT OR REPLACE INTO meta (key, value) VALUES ('model_settings', ?)",
+                             (settings.model_dump_json(),))
+            settings_persisted = True
+            apply_settings(settings, entries)
             return dict(active_model_settings)
+
+    model_check_lock = threading.Lock()
+
+    def check_model_agent(raw_settings: dict[str, Any]) -> dict[str, Any]:
+        """Explicit, synthetic two-case probe; never changes the selected model."""
+        from ai_ecosystem.bench.agent_eval import evaluate
+
+        if not model_check_lock.acquire(blocking=False):
+            raise ApiError("busy", "An agent readiness check is already running.")
+        try:
+            return run_model_agent_check(raw_settings, evaluate)
+        finally:
+            model_check_lock.release()
+
+    def run_model_agent_check(raw_settings, evaluate):
+        settings = validate_settings(raw_settings)
+        if not settings.model:
+            raise ApiError("malformed_request", "Choose a model ID before testing agent readiness.")
+        provider, profile = provider_entries(settings)[0]
+        report = evaluate(
+            settings.model, tool_mode=settings.tool_mode,
+            timeout=min(settings.timeout_s, 90), case_names={"clock", "observation"},
+            provider_override=provider, provider_profile=profile,
+        )
+        return {
+            "model": settings.model,
+            "passed": report["passed"], "total": report["total"],
+            "cases": [
+                {"name": case["case"], "passed": case["passed"],
+                 "tool_calls": case["calls"], "verification": case["verification"]}
+                for case in report["cases"]
+            ],
+            "scope": "Synthetic tool use only; live web, files and task quality were not tested.",
+        }
     memories = MemoryStore(SqliteMemoryRepository(runtime.db), bus=bus)
     personalities = PersonalityStore(runtime.db, bus)
     preferences = PreferenceStore(runtime.db, bus)
@@ -382,6 +504,8 @@ def build_stack(
         return agent_factory()._safe_text(text) != text
     memory_layers = MemoryLayers(runtime.db, conversations, memories, guard=knowledge_guard)
     obsidian = ObsidianVault(runtime.db, guard=knowledge_guard)
+    file_search = LocalFileSearch(runtime.db, guard=knowledge_guard)
+    registry.register(file_search.tool(), file_search.search, argument_guard=file_search.guard_arguments)
     skills = SqliteSkillRepository(runtime.db).list()
     awareness: SystemAwarenessManager | None = None
     try:
@@ -390,23 +514,33 @@ def build_stack(
         log.warning("system awareness unavailable")
     tokens: dict[str, CancellationToken] = {}
     tokens_lock = threading.Lock()
+    shutdown_token = CancellationToken()
     from ai_ecosystem.agent.orchestrator.checkpoints import WorkspaceCheckpoints
     checkpoints = WorkspaceCheckpoints(runtime, workspace, runner, conversations,
         enabled=config.sandbox_backend == "docker", guard=lambda text: agent_factory()._safe_text(text) != text,
-        tokens=tokens, tokens_lock=tokens_lock)
+        tokens=tokens, tokens_lock=tokens_lock, shutdown_token=shutdown_token)
     dispatcher = BoundedDispatcher(max_workers=config.max_workers, max_queued=config.max_queued_tasks)
 
-    loop_options = LoopOptions(context_tokens=max(2048, get_model_settings()["num_ctx"]))
-    initial_settings = OllamaSettings.model_validate(active_model_settings)
-    if providers and isinstance(providers[0], OllamaModelProvider):
-        initial_entries = provider_entries(initial_settings)
-        router.replace(initial_entries)
-        providers[:] = [p for p, _ in initial_entries]
-        configure_roles(initial_settings)
+    loop_options = LoopOptions(context_tokens=max(2048, active_model_settings["num_ctx"]))
+    if settings_persisted:
+        try:
+            raw = json.loads(saved_settings[0][0])
+            if not isinstance(raw, dict):
+                raise ValueError("Invalid saved settings")
+            settings = validate_settings(raw)
+            try:
+                apply_settings(settings, provider_entries(settings))
+            except GroqConfigurationError as exc:
+                active_model_settings = settings.model_dump()
+                startup_error = str(exc)
+        except ValueError:
+            startup_error = "Could not restore saved model settings. Choose a provider and save it in Settings."
+    elif providers and isinstance(providers[0], OllamaModelProvider):
+        settings = OllamaSettings.model_validate(active_model_settings)
+        apply_settings(settings, provider_entries(settings))
     for tool, handler in conversation_tools(runtime, router, registry, conversations, approval_store, execution_ledger, subagents, loop_options, workspace, memories=memories, parent_runner=runner, memory_layers=memory_layers):
         registry.register(tool, handler, argument_guard=(lambda arguments: None if memory_layers.safe(json.dumps(arguments)) else "Private knowledge arguments withheld") if tool.name in {"agent.remember", "agent.recall"} else None)
     from ai_ecosystem.tools.local.knowledge import knowledge_tools
-    import json
     for tool, handler in knowledge_tools(runtime, conversations, memory_layers, obsidian):
         registry.register(tool, handler, argument_guard=lambda arguments: None if memory_layers.safe(json.dumps(arguments)) else "Private knowledge arguments withheld")
 
@@ -422,15 +556,22 @@ def build_stack(
 
     def agent_factory() -> ConversationAgent:
         with model_lock:
-            return ConversationAgent(runtime, router, registry, runner, conversations, loop_options, context_builder=runtime_context, workspace=workspace)
+            return ConversationAgent(runtime, router, registry, runner, conversations, loop_options,
+                                     context_builder=runtime_context, workspace=workspace,
+                                     file_search_scopes=file_search.scopes)
 
     def dispatch(task_id: str) -> None:
-        if not model_state["configured"]:
+        with model_lock:
+            dispatched_agent = agent_factory() if model_state["configured"] else None
+            unavailable_message = startup_error or consent_error or (
+                "Ollama is not configured: start Ollama, install a model, and select it in Raphael Settings"
+                if active_model_settings["provider"] == "ollama"
+                else "Select a chat model for the saved provider in Raphael Settings."
+            )
+        if dispatched_agent is None:
             try:
                 runtime.manager.transition(task_id, TaskState.FAILED)
-                message = (
-                    "Ollama is not configured: start Ollama, install a model, and select it in Raphael Settings"
-                )
+                message = unavailable_message
                 ctx = runtime.manager.get_context(task_id)
                 if ctx is not None:
                     ctx.metadata["agent_result"] = {
@@ -461,11 +602,10 @@ def build_stack(
             except Exception:
                 log.exception("could not fail task %s cleanly", task_id)
             return
-        dispatched_agent = agent_factory()
         capture_settings = memory_layers.settings()
         capture_preference = capture_settings["long_term_enabled"] and capture_settings["auto_save_personal_preferences"]
         capture_fact = capture_settings["long_term_enabled"] and capture_settings["auto_save_long_term_facts"]
-        token = CancellationToken()
+        token = shutdown_token.child()
         with tokens_lock:
             tokens[task_id] = token
 
@@ -515,6 +655,7 @@ def build_stack(
         approvals=approval_store,
         model_settings_getter=get_model_settings,
         model_settings_setter=set_model_settings,
+        model_agent_checker=check_model_agent,
         ollama_checker=check_ollama,
         mcp=mcp,
         subagents=subagents,
@@ -524,6 +665,8 @@ def build_stack(
         checkpoints=checkpoints,
         memory_layers=memory_layers,
         obsidian=obsidian,
+        chat_permission_error=chat_permission_error,
+        file_search=file_search,
     )
     token = None if no_auth else auth_token
     server = LocalHttpServer(api, host=config.api_host, port=config.api_port, auth_token=token)
@@ -564,6 +707,7 @@ def build_stack(
         auth_token=token,
         dispatcher=dispatcher,
         mcp=mcp,
+        shutdown_token=shutdown_token,
     )
 
 
@@ -576,6 +720,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--api-token-file", default=None)
     parser.add_argument("--api-token", default=None)
     parser.add_argument("--no-auth", action="store_true")
+    parser.add_argument("--managed-stdin", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     config = AppConfig.from_env()
@@ -605,17 +750,28 @@ def main(argv: list[str] | None = None) -> int:
         "off" if args.no_auth else "on",
     )
     try:
-        threading.Event().wait()
+        if args.managed_stdin:
+            # The launcher owns the write end. EOF also covers an unexpected launcher exit.
+            while sys.stdin.buffer.read(1):
+                pass
+        else:
+            threading.Event().wait()
     except KeyboardInterrupt:
         pass
     finally:
+        stack.shutdown_token.cancel()
         stack.server.stop()
-        if stack.dispatcher is not None:
-            stack.dispatcher.shutdown()
+        drained = stack.dispatcher is None or stack.dispatcher.shutdown(timeout_s=6.0)
+        requests_finished = stack.server.wait_for_requests(timeout_s=2.0)
+        drained = drained and requests_finished
         if stack.mcp is not None:
             stack.mcp.close()
-        stack.runtime.shutdown()
-    return 0
+        if drained:
+            stack.runtime.shutdown()
+            log.info("Raphael backend shut down cleanly")
+        else:
+            log.warning("Shutdown deadline expired with unfinished work; startup reconciliation is required")
+    return 0 if drained else 1
 
 
 if __name__ == "__main__":

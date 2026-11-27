@@ -187,7 +187,7 @@ def test_13_desktop_scaffold_integrity():
     ):
         assert (DESKTOP / required).is_file(), required
     # The shell must supervise the backend: reuse a healthy one, else
-    # spawn the console script, wait for the port, kill on exit, and
+    # spawn the console script, wait for the port, shut it down on exit, and
     # expose the outcome to the UI via a command.
     shell = (DESKTOP / "src-tauri" / "src" / "main.rs").read_text()
     for marker in (
@@ -195,9 +195,10 @@ def test_13_desktop_scaffold_integrity():
         "ai_ecosystem.interface.serve",
         "backend_status",
         "generate_handler",
-        "CloseRequested",
+        "--managed-stdin",
     ):
         assert marker in shell, marker
+    assert shell.index("app.run_return(") < shell.index("stop_managed_backend(&shared)")
 
 
 def test_14_scaffold_contains_no_secrets_or_privileges():
@@ -225,6 +226,7 @@ def test_14_scaffold_contains_no_secrets_or_privileges():
             # not a credential value. Other API-key identifiers remain forbidden.
             text = text.replace("api_key_env", "credential_reference")
             text = text.replace("openai_api_key", "backend_credential_variable")
+            text = text.replace("groq_api_key", "backend_credential_variable")
             hits.extend(f"{path.name}:{word}" for word in forbidden if word in text)
     # 'token' legitimately appears in "CSRF token: none" docs; allow listed notes.
     # type="password" is the masked credential input in Settings: correct

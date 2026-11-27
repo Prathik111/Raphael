@@ -88,6 +88,39 @@ def test_auxiliary_requests_obey_context_limit_before_dispatch(tmp_path):
     runtime.shutdown()
 
 
+def test_remote_inference_treats_schema_fields_as_metadata_but_checks_actual_values(tmp_path):
+    from ai_ecosystem.core.errors import NoSuitableModelError
+    from ai_ecosystem.intelligence.models.providers import ModelToolCall, ModelToolDefinition
+    from ai_ecosystem.security.data_policy import DataClass
+
+    runtime, provider, journal, inference = configured(tmp_path, lambda _: ModelResponse(text="ok"))
+    inference.router.register(
+        provider, ProviderProfile(provider_id=provider.provider_id, local=False, trusted=True,
+                                  data_classes={DataClass.PERSONAL})
+    )
+    note = ModelToolDefinition(name="agent.note", parameters={
+        "type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"],
+    })
+    try:
+        assert inference.invoke(ModelRequest(prompt="Find a file", tools=[note])).text == "ok"
+        exposed_credential = note.model_copy(update={"description": "gsk_SyntheticFixtureSecret123456"})
+        with pytest.raises(NoSuitableModelError):
+            inference.invoke(ModelRequest(prompt="Find a file", tools=[exposed_credential]))
+        exposed_example = note.model_copy(update={"parameters": {
+            "type": "object", "properties": {"key": {"type": "object",
+            "examples": [{"password": "plain-value"}]}},
+        }})
+        with pytest.raises(NoSuitableModelError):
+            inference.invoke(ModelRequest(prompt="Find a file", tools=[exposed_example]))
+        call = ModelToolCall(id="fixture", name=note.name, arguments={"password": "plain-value"})
+        with pytest.raises(NoSuitableModelError):
+            inference.invoke(ModelRequest(messages=[ModelMessage(role="assistant", tool_calls=[call])]))
+        assert len(provider.calls) == 1
+        assert [row["status"] for row in journal.attempts("task")] == ["COMPLETED"] + ["REJECTED"] * 3
+    finally:
+        runtime.shutdown()
+
+
 def test_request_limit_is_shared_with_child_inference(tmp_path):
     runtime, provider, journal, inference = configured(tmp_path, lambda _: ModelResponse(text="ok"))
     inference.budget = InferenceBudget(max_requests=1, max_tokens=10000)

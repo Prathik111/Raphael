@@ -35,17 +35,22 @@ The immediate engineering priority is the **agent core and trustworthy execution
 - Automatic long-term capture requires operator opt-in for the category, long-term memory, and an allowlisted standalone statement from the current root user message. Model output and other untrusted sources cannot use this capture path.
 - Personality/preferences never grant permissions.
 - Verification determines reality; exit code or model claims are not proof of success.
+- An explicit web or configured filename search cannot finish successfully without a current-turn, successful observation from the relevant search tool. A different tool call never satisfies that obligation; retrieval obligations do not authorize execution.
 - Authorization and sandboxing are separate boundaries.
 - Cancellation must not be represented as successful termination when work may still be running.
+- The desktop only stops backends it starts. Managed shutdown signals the private child pipe, cancels active work cooperatively, and preserves durable reconciliation when termination is uncertain.
 - Production conversations serialize turns. Tool/descendant uncertainty survives restart and keeps the conversation locked until explicit operator reconciliation; transcript repair alone is not reconciliation.
 - Replay protection must survive process restarts and must not rely only on model-controlled IDs.
 - Fresh observations require trusted registry metadata, new runtime-owned durable identities and current authorization. Unknown prior observations still require reconciliation. Observation metadata never exempts MCP actions from replay protection.
 - Parent and descendant inference share resource budgets; finishing headroom belongs to the root. Budget metadata is not an authorization source.
 - Continuing a child must preserve its parent, agent identity and persisted tool ceiling; root chat endpoints must not promote child sessions.
 - MCP configuration discovery never authorizes server startup. Dynamic tool names must preserve a stable, registry-owned semantic action identity across reconnects.
+- Offering a connected MCP tool schema to the model never authorizes its invocation. Automatic first-round retrieval is limited to strongly related observation-style names; every proposal still passes the normal policy and ToolRunner path.
+- Built-in file search uses only operator-selected local directory identities, requires exact-action approval, and returns filenames without reading or executing file contents.
 - Bundled terminal MCP executes only exact runtime-signed approvals through ToolRunner and Docker. Workspace permissions and connection provenance are host-owned; isolated server startup must not import workspace code.
 - Security failures fail closed.
 - Secrets must not enter prompts, memory, skills, logs, events, or model context.
+- Desktop Groq key entry uses a write-only native command and Windows Credential Manager. Raw keys stay out of HTTP settings and renderer persistence. The desktop background runs in a separate frame origin.
 - Data egress is classification/policy controlled.
 - Provider changes are atomic; running turns and descendants retain their model configuration. Remote conversation inference requires explicit destination and personal-context consent.
 - Privacy knowledge survives tool revocation for the turn. Live drafts never authorize tools or count as verified final output.

@@ -4,7 +4,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ai_ecosystem.intelligence.models.compatible import CompatibleSettings, CompatibleModelProvider, discover_models
-from ai_ecosystem.intelligence.models.providers import ModelRequest, ModelMessage
+from ai_ecosystem.intelligence.models.providers import ModelRequest, ModelMessage, ModelToolDefinition
 
 
 def test_discovery_native_calls_and_streaming_use_actual_http_without_credential_leak(monkeypatch):
@@ -28,7 +28,11 @@ def test_discovery_native_calls_and_streaming_use_actual_http_without_credential
                     self.wfile.flush()
                 self.wfile.write(b'data: [DONE]\n\n')
             else:
-                self.wfile.write(b'{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"name":"system.date","arguments":"{}"}}]}}]}')
+                wire_name = body["tools"][0]["function"]["name"]
+                assert "." not in wire_name
+                self.wfile.write(json.dumps({"choices": [{"message": {"content": None, "tool_calls": [
+                    {"id": "c", "function": {"name": wire_name, "arguments": "{}"}},
+                ]}}]}).encode())
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -37,7 +41,10 @@ def test_discovery_native_calls_and_streaming_use_actual_http_without_credential
     try:
         assert discover_models(settings)["models"] == ["fixture-model"]
         provider = CompatibleModelProvider(settings)
-        native = provider.complete(ModelRequest(messages=[ModelMessage(role="user", content="Read the clock")]))
+        native = provider.complete(ModelRequest(
+            messages=[ModelMessage(role="user", content="Read the clock")],
+            tools=[ModelToolDefinition(name="system.date", parameters={"type": "object"})],
+        ))
         assert native.tool_calls[0].name == "system.date"
         chunks = []
         streamed = provider.complete(ModelRequest(prompt="Say hello", on_text=chunks.append))

@@ -31,8 +31,16 @@ opt-in usage feedback are wired through the production composition. Arbitrary
 terminal/Git calls require the explicit container backend; the process provider
 refuses them. See [RUNTIME_INFERENCE.md](RUNTIME_INFERENCE.md) for limits, interfaces
 and unverified environment properties.
+The production loop also uses `task_evidence.py` for narrow explicit-retrieval
+obligations and registry-owned tool ranking in `tools/registry/discovery.py`.
+Those checks prevent unsupported completion; they do not replace general semantic
+verification. The two default specialists are research and workspace analysis.
+The legacy planner/DAG/verifier diagram below is not the desktop turn lifecycle.
 
 Native Ollama and configured OpenAI-compatible providers now share this runtime.
+The runtime database stores the provider configuration and restores it before
+desktop chat becomes available. Credential values remain in backend credential
+sources.
 Atomic router replacement and per-turn snapshots prevent settings races; children
 inherit those snapshots. Provider/discovery/privacy, ephemeral live output,
 selected-file checkpoints and operational controls are described in
@@ -120,7 +128,7 @@ The security choke points: capability/trust envelope, risk/policy/authorization,
 ### `intelligence`
 Model-provider abstraction/router and research pipeline. Model selection must respect capability and privacy/data-classification constraints.
 
-The desktop exposes native Ollama and OpenAI-compatible Chat Completions providers.
+The desktop exposes native Ollama, Groq, and OpenAI-compatible Chat Completions providers.
 Authenticated settings/discovery update the router atomically; turns/descendants
 retain snapshots. Ollama is loopback-only; hosted compatible inference requires
 destination and personal-context consent. Discovery/manual IDs and configured
@@ -188,7 +196,23 @@ NEW UI ACTION -> RuntimeAPI/gateway -> same security boundary
 
 ## Source desktop backend startup
 
+The desktop binds its managed backend to `127.0.0.1:8765`. It allows up to 45
+seconds for the first Python candidate and 15 seconds per fallback within a
+75-second startup budget. It waits for authenticated `/health` before recording
+the backend as managed. Failed candidates stop before fallback, and the backend
+log records launch errors, early exits, and readiness timeouts.
+
 When the source checkout exists, the Tauri launcher prefers its `.venv` interpreter and sets the repository working directory and source import path. System Python commands remain fallback candidates. Model connection tests use the existing authenticated discovery route and do not send a prompt; desktop Save checks connectivity before applying settings. This is a source-development launch improvement, not a bundled Python installer.
+
+The Windows release binary is `Raphael.exe`. The launcher gives a backend it
+starts a private stdin pipe. Windows closes the window immediately. The
+launcher closes the pipe and waits after the UI event loop returns. EOF requests
+cooperative cancellation and bounded request and worker cleanup. The backend
+then closes MCP connections and its database after the requests and workers
+finish. If the process misses the shutdown deadline, the launcher attempts
+to stop its own process tree and records the outcome. Interrupted work uses
+normal startup reconciliation. A separately running backend is left running
+when the desktop closes.
 
 ## Local inference budgets
 

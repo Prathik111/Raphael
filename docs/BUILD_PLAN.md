@@ -10,6 +10,12 @@ approved memory proposals and selected-file checkpoints are now integrated; see
 PROVIDER_CONFIGURATION.md. General semantic verification, broader specialist teams
 and environment-independent OS isolation remain open work. See CURRENT_STATUS for tests.
 
+Windows release staging uses the product name and version from the Tauri
+configuration to select the exact x64 MSI and NSIS bundles and stages
+`Raphael.exe` as the desktop executable. The Inno Setup script reads the
+repository-root `dist/` staging tree. A packaged installation still requires
+the matching Python backend.
+
 > The earlier 44-phase roadmap is **architecturally good but too broad to use as an actual engineering execution plan**. It tells you *what exists*, but not rigorously enough:
 > * what exact code gets written first
 > * what depends on what
@@ -32,7 +38,9 @@ and environment-independent OS isolation remain open work. See CURRENT_STATUS fo
 * `⏳ Pending` — not started
 * `🚫 Blocked` — cannot proceed (dependency failed / decision needed)
 
-**Overall Progress:** 44 / 44 gates complete (100%)
+**Historical roadmap progress:** 44 / 44 recorded gates (100%). This is not a
+current production-readiness or agent-success score; use CURRENT_STATUS and live
+task evaluations for those claims.
 
 ### Master Gate Status
 

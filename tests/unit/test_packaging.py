@@ -237,11 +237,16 @@ def test_desktop_startup_files():
     # Build/installer contract (review fix 10): reproducible installs,
     # verified staging, and matching artifact names -- no silent drift.
     build_text = build.read_text(encoding="utf-8", errors="replace")
-    assert "npm ci" in build_text
+    assert "npm.cmd ci" in build_text
     assert "dist" in build_text and "BUILD-INFO" in build_text
+    assert '"$($TauriConfig.productName)_$($TauriConfig.version)_x64"' in build_text
+    assert '"msi\\${BundleStem}_en-US.msi"' in build_text
+    assert '"nsis\\${BundleStem}-setup.exe"' in build_text
     installer_text = installer.read_text(encoding="utf-8", errors="replace")
-    assert "ai-ecosystem-desktop.exe" in installer_text
-    assert "ai-ecosystem.exe" not in installer_text.replace("ai-ecosystem-desktop.exe", "")
+    assert r'"target\release\Raphael.exe"' in build_text
+    assert r'Source: "..\..\dist\bundle\Raphael.exe"' in installer_text
+    assert r'Filename: "{app}\bin\Raphael.exe"' in installer_text
+    assert r'Type: files; Name: "{app}\bin\ai-ecosystem-desktop.exe"' in installer_text
 
 
 def test_model_configuration(tmp_path, monkeypatch):

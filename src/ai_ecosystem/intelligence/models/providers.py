@@ -102,6 +102,10 @@ class ModelProvider(ABC):
     def inference_key(self) -> str:
         return self.provider_id
 
+    @property
+    def prefers_native_tools(self) -> bool:
+        return self.capabilities.tool_calling
+
     @abstractmethod
     def complete(self, request: ModelRequest) -> ModelResponse:
         raise NotImplementedError

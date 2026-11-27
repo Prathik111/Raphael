@@ -50,10 +50,11 @@ print('Restored selected workspace checkpoint')
 
 class WorkspaceCheckpoints:
     def __init__(self, runtime, workspace: str, runner=None, conversations=None,
-                 enabled=False, guard=None, tokens=None, tokens_lock=None):
+                 enabled=False, guard=None, tokens=None, tokens_lock=None, shutdown_token=None):
         self.runtime, self.root, self.runner = runtime, Path(workspace).resolve(), runner
         self.conversations, self.enabled, self.guard = conversations, enabled, guard
         self.tokens, self.tokens_lock = tokens, tokens_lock
+        self.shutdown_token = shutdown_token or CancellationToken()
         self._restore_lock = threading.Lock()
 
     @staticmethod
@@ -141,7 +142,7 @@ class WorkspaceCheckpoints:
             except ValueError:
                 self.runtime.manager.transition(task.id, TaskState.FAILED)
                 raise
-            token = CancellationToken().child(900)
+            token = self.shutdown_token.child(900)
             if self.tokens is not None:
                 with self.tokens_lock:
                     self.tokens[task.id] = token

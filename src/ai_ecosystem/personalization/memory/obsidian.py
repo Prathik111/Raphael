@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import uuid
 from itertools import islice
@@ -26,7 +27,7 @@ class VaultSettings(BaseModel):
 def require_local_path(root: Path):
     if str(root).startswith(("\\\\", "//")):
         raise ValueError("Network vaults are not supported")
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
         drive_type = ctypes.WinDLL("kernel32", use_last_error=True).GetDriveTypeW

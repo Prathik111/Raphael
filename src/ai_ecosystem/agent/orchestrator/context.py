@@ -24,7 +24,8 @@ def project_history(messages: list[ModelMessage], native: bool) -> list[ModelMes
             )
             + m.content
             + (
-                "\nProposed tool calls: " + json.dumps([c.model_dump() for c in m.tool_calls])
+                "\nProposed tool calls: "
+                + json.dumps([{"name": c.name, "arguments": c.arguments} for c in m.tool_calls])
                 if m.tool_calls
                 else ""
             ),

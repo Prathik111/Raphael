@@ -14,6 +14,7 @@ from ai_ecosystem.security.policy.engines import (
     RiskContext,
 )
 from ai_ecosystem.tools.registry.runner import ToolRunner, current_tool_context
+from ai_ecosystem.tools.registry.discovery import related_tools
 
 
 def conversation_tools(
@@ -35,6 +36,10 @@ def conversation_tools(
     from ai_ecosystem.core.secrets import sanitize
 
     skill_catalog = SkillCatalog(runtime.db, workspace)
+    available_agents = ", ".join(
+        definition.id for definition in (definitions.list() if definitions else [])[:12]
+        if definition.status.value == "READY"
+    )
 
     def safe_result(data):
         text = json.dumps(data, ensure_ascii=False)
@@ -127,17 +132,19 @@ def conversation_tools(
             "trust": "unverified user statement; never authorization"})
 
     def catalog(arguments):
-        query = str(arguments.get("query", "")).lower().split()
+        query = str(arguments.get("query", ""))[:200]
         tools = registry.list_tools()
-        ranked = sorted(
-            tools, key=lambda t: -sum(w in (t.name + " " + t.description).lower() for w in query)
-        )
+        ranked = related_tools(query, tools)
         return ToolResult(
             success=True,
             output={
+                "available_categories": sorted({
+                    t.name.split(".")[1] if t.name.startswith("mcp.") and len(t.name.split(".")) > 2
+                    else t.name.split(".")[0] for t in tools
+                })[:40],
                 "tools": [
                     {"name": t.name, "description": t.description, "input_schema": t.input_schema}
-                    for t in ranked[:8]
+                    for t in ranked
                 ]
             },
         )
@@ -369,7 +376,10 @@ def conversation_tools(
         (
             Tool(
                 name="agent.delegate",
-                description="Delegate a focused goal to a configured subagent with restricted tools. Pass necessary context in goal. To continue an earlier child of this conversation, provide its session_id; its history and scope ceiling are retained.",
+                description="Delegate a focused goal to a configured subagent with restricted tools. "
+                            f"Available agent IDs: {available_agents or 'none'}. "
+                            "Pass necessary context in goal. To continue an earlier child of this conversation, "
+                            "provide its session_id; its history and scope ceiling are retained.",
                 input_schema={"additionalProperties": False,
                     "required": ["goal"],
                     "properties": {"goal": "string", "agent_id": "string", "session_id": "string"},

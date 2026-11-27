@@ -105,6 +105,11 @@ Failures are classified before retry/replan. Retries are bounded and should not 
 
 Persisted execution context, graph state and action records allow the runtime to reconstruct what was known before a crash. On restart, unknown/in-flight operations require reconciliation; the system must not assume that process death means the external side effect was rolled back.
 
+Closing the desktop requests cancellation through the managed backend's private
+pipe. Accepted workers and requests have a bounded window to finish cleanup.
+When that window expires, the launcher can terminate its managed process tree.
+Any uncertain tool or descendant work still requires reconciliation.
+
 ## Execution state truthfulness
 
 Use these distinctions consistently:

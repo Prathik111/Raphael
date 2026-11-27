@@ -8,6 +8,7 @@ from ai_ecosystem.intelligence.models.providers import (
     ModelResponse,
     ModelToolCall,
 )
+from ai_ecosystem.intelligence.router.router import ProviderProfile
 
 
 def scripted(request):
@@ -42,7 +43,13 @@ def scripted(request):
                 ]
             )
         return ModelResponse(text="Created and checked the report.")
-    if "Research" in goal:
+    if "Web search" in goal:
+        if not observed:
+            return ModelResponse(tool_calls=[
+                ModelToolCall(id="web", name="web.search", arguments={"query": "Nimbus color"})
+            ])
+        return ModelResponse(text="Nimbus is blue. https://evidence.test/nimbus")
+    if "Research" in goal or "What color" in goal:
         if not observed:
             return ModelResponse(
                 tool_calls=[ModelToolCall(id="research", name="eval.research", arguments={})]
@@ -69,8 +76,8 @@ def use_model(monkeypatch, handler):
 def test_evaluation_checks_actual_recovery_sequence_artifact_and_citations(monkeypatch):
     use_model(monkeypatch, scripted)
     report = evaluate("fixture", timeout=20)
-    assert report["total"] == 7
-    assert report["passed"] == 7, [
+    assert report["total"] == 9
+    assert report["passed"] == 9, [
         {k: c[k] for k in ("case", "reply", "trace", "verification")}
         for c in report["cases"]
         if not c["passed"]
@@ -93,3 +100,29 @@ def test_recovery_cannot_pass_by_repeating_a_previously_known_answer(monkeypatch
     recovery = next(c for c in report["cases"] if c["case"] == "recovery")
     assert recovery["passed"] is False
     assert recovery["trace"] == []
+
+
+def test_selected_provider_agent_check_runs_synthetic_tool_cases_only():
+    provider = MockModelProvider(
+        "selected", ModelCapabilities(tool_calling=True, context_length=8192), handler=scripted
+    )
+    report = evaluate(
+        "selected-model", timeout=20, case_names={"clock", "observation"},
+        provider_override=provider, provider_profile=ProviderProfile(local=True),
+    )
+    assert report["passed"] == report["total"] == 2
+    assert {case["case"] for case in report["cases"]} == {"clock", "observation"}
+    assert all(case["calls"] == 1 for case in report["cases"])
+
+
+def test_explicit_web_evaluation_rejects_claim_without_search(monkeypatch):
+    def unsupported(request):
+        if "Check whether" in request.system:
+            return scripted(request)
+        return ModelResponse(text="Nimbus is blue.")
+
+    use_model(monkeypatch, unsupported)
+    report = evaluate("fixture", timeout=20, case_names={"explicit_web"})
+    assert report["passed"] == 0
+    assert report["cases"][0]["status"] == "FAILED"
+    assert report["cases"][0]["trace"] == []

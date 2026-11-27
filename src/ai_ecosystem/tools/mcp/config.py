@@ -14,6 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from ai_ecosystem.core.secrets import looks_like_secret_value
 
+FILESYSTEM_PACKAGE = "@modelcontextprotocol/server-filesystem"
+FILESYSTEM_SEARCH_CAPABILITY = "mcp-filesystem-search"
+
+
+class FilesystemFoldersRequiredError(ValueError):
+    """The community Filesystem preset needs explicit absolute folder roots."""
+
 
 class ServerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -26,6 +33,24 @@ class ServerConfig(BaseModel):
     env_names: list[str] = Field(default_factory=list, max_length=32)
     enabled: bool = False
     timeout_s: int = Field(default=30, ge=2, le=120)
+
+    def is_filesystem_preset(self) -> bool:
+        return (
+            self.transport == "stdio"
+            and Path(self.command).stem.lower() == "npx"
+            and len(self.args) >= 2
+            and self.args[0] == "-y"
+            and (self.args[1] == FILESYSTEM_PACKAGE or self.args[1].startswith(FILESYSTEM_PACKAGE + "@"))
+        )
+
+    def require_filesystem_folders(self) -> None:
+        if not self.is_filesystem_preset():
+            return
+        folders = self.args[2:]
+        if not folders or any(not Path(folder).is_absolute() for folder in folders):
+            raise FilesystemFoldersRequiredError(
+                "Add at least one absolute allowed folder for the Filesystem MCP server."
+            )
 
     @field_validator("env_names")
     @classmethod
@@ -189,13 +214,13 @@ COMMUNITY_SERVERS = [
     },
     {
         "name": "Filesystem",
-        "description": "File access within the directory you specify. Add that directory to Arguments before enabling.",
+        "description": "Search and work with files inside the folders you explicitly allow.",
         "url": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem",
         "config": {
             "id": "filesystem",
             "transport": "stdio",
             "command": "npx",
-            "args": ["-y", "@modelcontextprotocol/server-filesystem"],
+            "args": ["-y", FILESYSTEM_PACKAGE],
         },
     },
 ]

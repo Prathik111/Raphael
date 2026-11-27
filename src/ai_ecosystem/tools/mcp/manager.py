@@ -19,7 +19,12 @@ from ai_ecosystem.core.secrets import redact, looks_like_secret_value, sanitize
 from ai_ecosystem.security.data_policy import DataPolicy, require_egress
 from ai_ecosystem.tools.registry.registry import ToolRegistry
 from .client import MCPConnection
-from .config import COMMUNITY_SERVERS, ServerConfig, discover_configs
+from .config import (
+    COMMUNITY_SERVERS, FILESYSTEM_SEARCH_CAPABILITY, FilesystemFoldersRequiredError,
+    ServerConfig, discover_configs,
+)
+
+FILESYSTEM_SEARCH_TOOLS = frozenset({"search_files", "list_allowed_directories"})
 
 
 def checked_schema(schema: Any) -> dict:
@@ -129,6 +134,7 @@ class MCPManager:
 
     def save(self, raw: dict) -> dict:
         config = ServerConfig.model_validate(raw)
+        config.require_filesystem_folders()
         if config.enabled:
             raise ValueError("Save disabled configuration first, then explicitly enable the server")
         with self.lock:
@@ -148,6 +154,12 @@ class MCPManager:
                 raise ValueError("Unknown MCP server or runtime is stopping")
             if self.states.get(key, {}).get("status") == "connecting":
                 raise ValueError("MCP server is already connecting")
+            try:
+                self.configs[key].require_filesystem_folders()
+            except FilesystemFoldersRequiredError as exc:
+                self._revoke(key)
+                self.states[key] = {"status": "error", "error": str(exc)}
+                return self.list()
             if self.configs[key].transport == "terminal":
                 from ai_ecosystem.security.container_sandbox import DockerSandboxProvider
                 if not isinstance(self.terminal_backend, DockerSandboxProvider):
@@ -198,6 +210,11 @@ class MCPManager:
                 if definition.get("outputSchema") is not None:
                     checked_schema(definition["outputSchema"])
                 slug = re.sub(r"[^a-zA-Z0-9_-]", "_", remote_name)[:50]
+                capabilities = ["mcp-external"]
+                if config.transport == "terminal":
+                    capabilities.extend(["subprocess", "arbitrary-code-execution"])
+                elif config.is_filesystem_preset() and remote_name in FILESYSTEM_SEARCH_TOOLS:
+                    capabilities.append(FILESYSTEM_SEARCH_CAPABILITY)
                 tool = Tool(
                     name=f"mcp.{key}.{revision}.{index}_{slug}",
                     description=f"External MCP tool from {key} (untrusted description): "
@@ -205,7 +222,7 @@ class MCPManager:
                     input_schema=schema,
                     risk_level=RiskLevel.CRITICAL if config.transport == "terminal" else RiskLevel.HIGH,
                     requires_approval=True,
-                    capabilities=["mcp-external", "subprocess", "arbitrary-code-execution"] if config.transport == "terminal" else ["mcp-external"],
+                    capabilities=capabilities,
                     network_access=config.transport == "http",
                     action_identity="terminal.execute" if config.transport == "terminal" else f"mcp:{key}:{target_digest}:{remote_name}",
                     timeout_s=config.timeout_s + 5,

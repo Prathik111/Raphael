@@ -3,9 +3,29 @@ import type { MemoryView, MemoryConfiguration, VaultConfiguration } from "./Memo
 const DEFAULT_BASE = "http://127.0.0.1:8765";
 const STORAGE_KEY = "ai-eco-backend-url";
 const MODEL_SETTINGS_KEY = "raphael-model-settings";
+export const GROQ_ENDPOINT = "https://api.groq.com/openai/v1";
+
+export function canStoreGroqCredential(base: string): boolean {
+  try {
+    const {hostname} = new URL(base);
+    return Boolean(window.__TAURI__?.core) && ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
+export async function storeGroqCredential(value: string): Promise<void> {
+  const core = window.__TAURI__?.core;
+  if (!core) throw new Error("Open Raphael for Windows to save your Groq key.");
+  try {
+    await core.invoke<void>("store_groq_credential", {value});
+  } catch {
+    throw new Error("Could not save the Groq key in Windows Credential Manager.");
+  }
+}
 
 export interface ModelSettings {
-  provider: "ollama" | "openai-compatible";
+  provider: "ollama" | "openai-compatible" | "groq";
   endpoint: string;
   model: string;
   subagent_model: string;
@@ -28,11 +48,25 @@ export interface ModelSettings {
   fallback_model?: string;
 }
 
+interface ModelSettingsStatus extends ModelSettings {
+  settings_persisted?: boolean;
+  groq_credential_configured?: boolean;
+  startup_error?: string;
+}
+
 export interface OllamaModelList {
-  provider: "ollama" | "openai-compatible";
+  provider: ModelSettings["provider"];
   endpoint: string;
   connected: boolean;
   models: string[];
+}
+
+export interface AgentReadiness {
+  model: string;
+  passed: number;
+  total: number;
+  cases: {name: string; passed: boolean; tool_calls: number; verification: string}[];
+  scope: string;
 }
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
@@ -60,8 +94,9 @@ export function readStoredModelSettings(): ModelSettings | null {
     return {
       ...DEFAULT_MODEL_SETTINGS,
       ...parsed,
-      provider: parsed.provider === "openai-compatible" ? "openai-compatible" : "ollama",
-      endpoint: typeof parsed.endpoint === "string" ? parsed.endpoint : DEFAULT_MODEL_SETTINGS.endpoint,
+      provider: parsed.provider === "groq" || parsed.provider === "openai-compatible" ? parsed.provider : "ollama",
+      endpoint: parsed.provider === "groq" ? GROQ_ENDPOINT : typeof parsed.endpoint === "string" ? parsed.endpoint : DEFAULT_MODEL_SETTINGS.endpoint,
+      ...(parsed.provider === "groq" ? {api_key_env: "GROQ_API_KEY"} : {}),
       model: typeof parsed.model === "string" ? parsed.model : "",
     };
   } catch {
@@ -69,15 +104,11 @@ export function readStoredModelSettings(): ModelSettings | null {
   }
 }
 
-export function loadModelSettings(): ModelSettings {
-  return readStoredModelSettings() ?? { ...DEFAULT_MODEL_SETTINGS };
-}
-
-export function storeModelSettings(settings: ModelSettings): void {
+export function clearStoredModelSettings(): void {
   try {
-    window.localStorage.setItem(MODEL_SETTINGS_KEY, JSON.stringify(settings));
+    window.localStorage.removeItem(MODEL_SETTINGS_KEY);
   } catch {
-    // The running app still uses settings when local persistence is unavailable.
+    // The backend remains authoritative if browser storage is unavailable.
   }
 }
 
@@ -269,7 +300,14 @@ async function request<T>(base: string, path: string, init?: RequestInit): Promi
         "The backend at " + safeBase + " does not support " + path + ". It is likely an older Raphael process. Close the old backend and restart Raphael so the updated settings routes can load.",
       );
     }
-    throw new BackendError(response.status, `${response.status}: ${detail}`);
+    let message = `${response.status}: ${detail}`;
+    try {
+      const payload = JSON.parse(detail);
+      if (typeof payload?.message === "string" && payload.message) message = payload.message;
+    } catch {
+      // Some older backends return an HTTP error page instead of JSON.
+    }
+    throw new BackendError(response.status, message);
   }
   return (await response.json()) as T;
 }
@@ -279,6 +317,10 @@ export function makeApi(base: string) {
   return {
     base: safeBase,
     mcpServers: () => request<{ servers: ServerView[] }>(safeBase, "/mcp/servers"),
+    getFileSearch: () => request<{ folders: string[] }>(safeBase, "/settings/file-search"),
+    saveFileSearch: (folders: string[]) => request<{ folders: string[] }>(safeBase, "/settings/file-search", {
+      method: "POST", body: JSON.stringify({ folders }),
+    }),
     discoverMcp: () => request<{ discovered: Suggestion[]; warnings: string[]; community: Community[] }>(safeBase, "/mcp/discover"),
     saveMcp: (config: McpConfig) => request<{ servers: ServerView[] }>(safeBase, "/mcp/servers", { method: "POST", body: JSON.stringify(config) }),
     memoryState: (sessionId: string | null) => request<MemoryView>(safeBase, `/memory${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`),
@@ -290,11 +332,12 @@ export function makeApi(base: string) {
     enableMcp: (id: string) => request<{ servers: ServerView[] }>(safeBase, "/mcp/enable", { method: "POST", body: JSON.stringify({ id, approved: true }) }),
     disableMcp: (id: string) => request<{ servers: ServerView[] }>(safeBase, "/mcp/disable", { method: "POST", body: JSON.stringify({ id }) }),
     health: () => request<{ status: string }>(safeBase, "/health"),
-    getModelSettings: () => request<ModelSettings>(safeBase, "/settings/model"),
-    saveModelSettings: (settings: ModelSettings) => request<ModelSettings>(safeBase, "/settings/model", {
-      method: "POST", body: JSON.stringify(settings),
+    getModelSettings: () => request<ModelSettingsStatus>(safeBase, "/settings/model"),
+    saveModelSettings: (settings: ModelSettings, ifUnsaved = false) => request<ModelSettings>(safeBase, "/settings/model", {
+      method: "POST", body: JSON.stringify(ifUnsaved ? {...settings, if_unsaved: true} : settings),
     }),
     discoverModels: (settings: ModelSettings) => request<OllamaModelList>(safeBase, "/settings/model/discover", { method: "POST", body: JSON.stringify(settings) }),
+    checkModelAgent: (settings: ModelSettings) => request<AgentReadiness>(safeBase, "/settings/model/agent-check", { method: "POST", body: JSON.stringify(settings) }),
     checkpoints: (id: string) => request<{id: string; path: string; changed: boolean; can_restore: boolean; restored: boolean}[]>(safeBase, `/tasks/${id}/checkpoints`),
     restoreCheckpoint: (task: string, checkpoint: string) => request<{restored: boolean}>(safeBase, `/tasks/${task}/checkpoints/${checkpoint}/restore`, {method: "POST", body: "{}"}),
     draft: (id: string) => request<{ text: string; verified: false }>(safeBase, `/tasks/${id}/draft`),

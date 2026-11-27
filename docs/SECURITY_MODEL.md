@@ -36,8 +36,10 @@ The 2026-10-31 boundaries are specified in [RUNTIME_INFERENCE.md](RUNTIME_INFERE
 Inference journals contain hashes/counters/status, not prompt or response copies.
 Fresh reads require host-owned observation metadata and new authorization, while
 MCP/mutations retain replay reservation. Child scope ceilings also apply at root
-entry points. Operator criteria cannot launch commands, and bounded file snapshots
-check opened handles rather than relying on a pre-read stat. Process supervision
+entry points. Operator criteria cannot launch commands. Bounded file snapshots
+compare two reads from the same validated handle alongside metadata and path
+checks. This detects changes between reads even when a same-size rewrite restores
+the modification time. It does not lock files against concurrent writers. Process supervision
 now refuses arbitrary-code tools; terminal/Git require explicit local container
 isolation. A real engine test remains necessary before any OS-confinement claim.
 
@@ -57,6 +59,12 @@ does not replay pending actions. Public page fetching pins validated public DNS
 destinations, disables redirects/proxies and bounds content. These controls do not
 create an OS sandbox or guarantee detection of all private data. See
 [CONVERSATION_RUNTIME.md](CONVERSATION_RUNTIME.md) for the complete limits.
+
+The desktop shutdown signal uses the stdin pipe inherited by its managed
+backend. The launcher retains that process handle for bounded cleanup. The
+local HTTP API has no shutdown route. A backend already listening on the
+local port is reused only after authentication and remains independent of
+the desktop's lifecycle.
 
 Turn-local read reuse never re-executes an action or reuses an authorization to
 start new work. Current scope/privacy checks precede reuse; local observations are
@@ -97,6 +105,12 @@ redirects, proxy inheritance, and origin changes. Secret/environment-value check
 apply to metadata, argument egress and returned output. See `MCP.md`; local MCP
 servers run with account access and are not a completed OS sandbox boundary.
 
+Built-in filename search is separately configured by the operator. It binds
+each allowed local folder to its directory identity and uses opaque scope IDs
+in exact-action approvals. It skips hidden entries, links, Windows reparse
+points and other volumes. It enumerates filenames only. The search is bounded,
+and its results pass the existing credential and model-context egress checks.
+
 ### Memory boundary
 
 The operator may enable automatic capture of allowlisted standalone preferences
@@ -124,13 +138,26 @@ Data classes are centralized. Sensitive/secret information must not be sent to a
 Provider settings and model discovery use the authenticated runtime API. Native
 Ollama remains loopback-only. OpenAI-compatible providers accept loopback HTTP or
 HTTPS; hosted requests require explicit destination consent, and hosted conversation
-generation conservatively requires personal-context consent. Provider profiles do
+generation conservatively requires personal-context consent. The chat API checks
+that consent before accepting a new turn for a configured hosted model. Routing
+and provider transport continue to enforce the classification. Provider profiles do
 not admit explicitly SENSITIVE/SECRET requests remotely. Classification and
 credential detection are defensive; arbitrary unstructured sensitive content is not
 universally recognized. Compatible transport pins DNS, verifies TLS, disables
-redirects/proxies and enforces total deadlines. Credentials come from named backend
-environment variables and are not settings values. Provider updates/snapshots do
-not change authorization. See PROVIDER_CONFIGURATION.md for exact limitations.
+redirects/proxies and enforces total deadlines. Schema property names are treated
+as metadata. Schema literals, tool arguments and configured credentials remain
+subject to the egress checks. The Windows Groq field sends the
+key to a write-only command in the main application window. Windows Credential
+Manager keeps it for the current user on this computer. Model settings and
+renderer storage carry references only. The background frame uses a separate
+origin to isolate its scripts from the key field. The backend reads the saved
+Groq key or falls back to a named environment variable. Other compatible keys
+come from named backend environment variables. The authenticated settings API
+returns only whether a Groq credential is available. Validated provider settings
+and consent persist in the local runtime database. When a saved Groq credential
+is unavailable at startup, the selected configuration stays visible and
+inference stays disabled until it is usable. Provider updates and snapshots
+preserve authorization. See PROVIDER_CONFIGURATION.md for exact limitations.
 
 Live drafts retain deny-only credential guards after MCP revocation and buffer
 recognized encoded credential lengths. Tool arguments remain buffered until full

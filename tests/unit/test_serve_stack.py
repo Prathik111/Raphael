@@ -40,6 +40,82 @@ def test_stack_serves_on_configured_loopback(tmp_path):
         stack.runtime.shutdown()
 
 
+def test_managed_backend_exits_cleanly_when_launcher_closes_stdin(tmp_path):
+    import os
+    import socket
+    import subprocess
+    import sys
+    from urllib.error import URLError
+    from urllib.request import Request, urlopen
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    db_path = tmp_path / "runtime.db"
+    process = subprocess.Popen(
+        [sys.executable, "-m", "ai_ecosystem.interface.serve",
+         "--db", str(db_path), "--workspace", str(tmp_path / "workspace"),
+         "--port", str(port), "--managed-stdin"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env={**os.environ, "AI_ECO_MODEL_ENDPOINT": "http://127.0.0.1:1",
+             "AI_ECO_MODEL_NAME": "fixture"},
+    )
+    try:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            try:
+                key = (tmp_path / "api_credential").read_text().strip()
+                req = Request(f"http://127.0.0.1:{port}/health",
+                              headers={"Authorization": f"Bearer {key}"})
+                with urlopen(req, timeout=0.5) as response:
+                    assert response.status == 200
+                break
+            except (OSError, URLError):
+                assert process.poll() is None, process.stdout.read().decode(errors="replace")
+                time.sleep(0.05)
+        else:
+            pytest.fail("Managed backend did not become ready")
+
+        process.stdin.close()
+        process.stdin = None
+        output, _ = process.communicate(timeout=15)
+        assert process.returncode == 0, output.decode(errors="replace")
+        assert b"Raphael backend shut down cleanly" in output
+        assert not db_path.with_suffix(".db-wal").exists()
+        with pytest.raises(OSError):
+            socket.create_connection(("127.0.0.1", port), timeout=0.5)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.communicate(timeout=5)
+
+
+def test_dispatcher_drains_accepted_work_and_rejects_submissions_after_shutdown():
+    import threading
+
+    from ai_ecosystem.interface.api import ApiError
+    from ai_ecosystem.interface.serve import BoundedDispatcher
+
+    dispatcher = BoundedDispatcher(max_workers=1)
+    started, release, drained = threading.Event(), threading.Event(), threading.Event()
+
+    def work():
+        started.set()
+        release.wait(5)
+
+    try:
+        dispatcher.submit("active", work)
+        assert started.wait(2)
+        dispatcher.submit("queued", drained.set)
+        assert dispatcher.shutdown(timeout_s=0) is False
+        with pytest.raises(ApiError, match="shutting down"):
+            dispatcher.submit("late", lambda: None)
+    finally:
+        release.set()
+        assert dispatcher.shutdown(timeout_s=2) is True
+    assert drained.is_set()
+
+
 def _headers(base_url, path):
     import urllib.request
 
@@ -95,6 +171,23 @@ def test_models_endpoint_empty_without_provider(tmp_path):
         stack.runtime.shutdown()
 
 
+def test_production_subagent_status_lists_scoped_specialists(tmp_path):
+    stack = build_stack(AppConfig(db_path=str(tmp_path / "serve.db"), api_port=0),
+                        workspace=str(tmp_path / "ws"))
+    try:
+        status = stack.api.get_agent_status()
+        assert {item["id"] for item in status["subagents"]} == {"researcher", "workspace_reader"}
+        assert status["subagent_count"] == 2
+        reader = stack.api._subagents.lookup("workspace_reader")
+        assert reader is not None
+        assert set(reader.allowed_tools) == {
+            "filesystem.read", "filesystem.list", "filesystem.exists",
+            "agent.verify", "agent.history",
+        }
+    finally:
+        stack.runtime.shutdown()
+
+
 def test_high_risk_search_creates_visible_approval(tmp_path):
     from ai_ecosystem.core.models.enums import PermissionDecision
 
@@ -106,6 +199,86 @@ def test_high_risk_search_creates_visible_approval(tmp_path):
         assert permission.decision is PermissionDecision.PENDING
         assert any(item["tool"] == "web.search" for item in stack.api.list_approvals())
     finally:
+        stack.runtime.shutdown()
+
+
+def test_filesystem_mcp_is_available_for_file_lookup_and_requires_approval(tmp_path, monkeypatch):
+    import json
+
+    import ai_ecosystem.interface.serve as serve_module
+    from ai_ecosystem.intelligence import MockModelProvider
+    from ai_ecosystem.intelligence.models.providers import ModelResponse
+    from ai_ecosystem.tools.mcp.config import FILESYSTEM_PACKAGE
+
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    expected = downloads / "training2windows.seb"
+    expected.touch()
+    calls = []
+
+    class FilesystemFixture:
+        def __init__(self, config, _workspace):
+            assert config.args[-1] == str(downloads)
+
+        def connect(self):
+            return [
+                {"name": "list_allowed_directories", "inputSchema": {"type": "object"}},
+                {"name": "search_files", "inputSchema": {
+                    "type": "object", "required": ["path", "pattern"],
+                    "properties": {"path": {"type": "string"}, "pattern": {"type": "string"}},
+                }},
+                {"name": "write_file", "inputSchema": {"type": "object"}},
+            ]
+
+        def request(self, method, arguments):
+            calls.append((method, arguments))
+            return {"content": [{"type": "text", "text": str(expected)}]}
+
+        def close(self):
+            pass
+
+    def model(request):
+        prompt = request.model_dump_json()
+        if calls:
+            assert "training2windows.seb" in prompt
+            return ModelResponse(text=json.dumps({"kind": "answer", "answer": str(expected)}))
+        assert "_list_allowed_directories" in prompt
+        assert "_search_files" in prompt
+        assert "_write_file" not in prompt
+        return ModelResponse(text=json.dumps({
+            "kind": "tool", "tool": search_tool,
+            "arguments": {"path": str(downloads), "pattern": "**/*training2*.seb"},
+        }))
+
+    provider = MockModelProvider("filesystem-fixture", handler=model)
+    router = serve_module.ModelRouter()
+    router.register(provider, serve_module.ProviderProfile(provider_id=provider.provider_id, local=True))
+    monkeypatch.setattr(serve_module, "build_router", lambda: (router, [provider], True))
+    stack = build_stack(AppConfig(db_path=str(tmp_path / "serve.db"), api_port=0), workspace=str(tmp_path / "ws"))
+    stack.server.start()
+    try:
+        stack.mcp.factory = FilesystemFixture
+        stack.api.mcp_action("save", {
+            "id": "files", "command": "npx", "args": ["-y", FILESYSTEM_PACKAGE, str(downloads)],
+        })
+        servers = stack.api.mcp_action("enable", {"id": "files", "approved": True})["servers"]
+        search_tool = next(name for name in servers[0]["tools"] if name.endswith("_search_files"))
+        task_id = stack.api.create_task("Locate the training2 seb config file in Downloads")["task_id"]
+        deadline = time.monotonic() + 10
+        while not (pending := stack.api.list_approvals()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pending and pending[0]["tool"] == search_tool
+        assert calls == []
+        stack.api.decide_approval(pending[0]["id"], True)
+        deadline = time.monotonic() + 10
+        while stack.api.get_task(task_id)["state"] not in {"COMPLETED", "FAILED"} and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert str(expected) in stack.api.get_task_result(task_id)["reply"]
+        assert calls == [("search_files", {"path": str(downloads), "pattern": "**/*training2*.seb"})]
+    finally:
+        stack.server.stop()
+        stack.dispatcher.shutdown()
+        stack.mcp.close()
         stack.runtime.shutdown()
 
 

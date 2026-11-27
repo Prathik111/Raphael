@@ -49,6 +49,8 @@ def test_json_mode_receives_text_observations_and_tool_argument_schema(tmp_path)
         )
         assert tool_branch["properties"]["arguments"]["required"] == ["path"]
         if "Untrusted tool observation" in request.messages[-1].content:
+            proposals = [m.content for m in request.messages if "Proposed tool calls" in m.content]
+            assert len(proposals) == 1 and '"id"' not in proposals[0]
             return ModelResponse(text='{"kind":"answer","answer":"Read succeeded"}')
         return ModelResponse(text='{"kind":"tool","tool":"read","arguments":{"path":"a"}}')
 
@@ -81,6 +83,250 @@ def test_auto_mode_recovers_from_native_provider_rejection_once(tmp_path):
     assert agent.run_task(task.id).reply == "Hello"
     assert attempts == [True, False]
     runtime.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["auto", "native", "json"])
+def test_provider_output_rejection_retries_under_the_same_contract(tmp_path, mode):
+    from ai_ecosystem.agent.orchestrator.conversation import LoopOptions
+    from ai_ecosystem.core.errors import ModelOutputRejectedError
+
+    attempts = []
+
+    def model(request):
+        attempts.append(request)
+        assert bool(request.tools) is (mode != "json")
+        assert (request.response_schema is not None) is (mode == "json")
+        if len(attempts) == 1:
+            raise ModelOutputRejectedError("Provider rejected a generated tool call")
+        answer = "Answered after a bounded retry"
+        return ModelResponse(text=answer if mode != "json" else '{"kind":"answer","answer":"' + answer + '"}')
+
+    agent, runtime, registry, _ = kit(tmp_path, model)
+    agent.options = LoopOptions(tool_mode=mode, max_output_repairs=1)
+    registry.register(Tool(name="read"), lambda _: pytest.fail("Rejected output executed"))
+    task, _ = runtime.manager.create_task("test", "hello")
+    try:
+        result = agent.run_task(task.id)
+        assert result.reply == "Answered after a bounded retry"
+        assert len(attempts) == 2
+    finally:
+        runtime.shutdown()
+
+
+def test_provider_output_rejections_stop_at_the_repair_limit(tmp_path):
+    from ai_ecosystem.agent.orchestrator.conversation import LoopOptions
+    from ai_ecosystem.core.errors import ModelOutputRejectedError
+
+    def model(_request):
+        raise ModelOutputRejectedError("Provider rejected the generated output")
+
+    agent, runtime, registry, _ = kit(tmp_path, model)
+    agent.options = LoopOptions(tool_mode="json", max_output_repairs=1)
+    registry.register(Tool(name="read"), lambda _: pytest.fail("Rejected output executed"))
+    task, _ = runtime.manager.create_task("test", "hello")
+    try:
+        result = agent.run_task(task.id)
+        assert result.status == "FAILED"
+        assert "rejected the generated output" in result.error
+        assert runtime.manager.get_context(task.id).metadata["agent_result"]["inference_usage"]["requests"] == 2
+    finally:
+        runtime.shutdown()
+
+
+def test_auto_mode_falls_back_to_json_after_repeated_native_tool_rejections(tmp_path):
+    from ai_ecosystem.agent.orchestrator.conversation import LoopOptions
+    from ai_ecosystem.core.errors import ModelOutputRejectedError
+
+    attempts = []
+
+    def model(request):
+        attempts.append(bool(request.tools))
+        if request.tools:
+            raise ModelOutputRejectedError("Provider rejected a generated tool call")
+        return ModelResponse(text='{"kind":"answer","answer":"JSON fallback worked"}')
+
+    agent, runtime, registry, _ = kit(tmp_path, model)
+    agent.options = LoopOptions(tool_mode="auto", max_output_repairs=1, max_rounds=4)
+    registry.register(Tool(name="read"), lambda _: pytest.fail("No tool was proposed"))
+    task, _ = runtime.manager.create_task("test", "hello")
+    try:
+        assert agent.run_task(task.id).reply == "JSON fallback worked"
+        assert attempts == [True, True, False]
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("goal", [
+    "Locate the training config file in Downloads and give me its path",
+    "Find the Downloads config file",
+    "Find notes.pdf in my Documents",
+    "Search for my file across this computer",
+])
+def test_host_folder_search_without_mcp_reports_setup_before_inference(tmp_path, goal):
+    agent, runtime, registry, _ = kit(tmp_path, lambda _: pytest.fail("Unexpected model request"))
+    agent.workspace = str(tmp_path / "workspace")
+    registry.register(Tool(name="filesystem.list"), lambda _: pytest.fail("Unexpected directory access"))
+    task, _ = runtime.manager.create_task("test", goal)
+    try:
+        result = agent.run_task(task.id)
+        assert result.status == "FAILED"
+        assert "Allowed folders" in result.reply and "save the folders" in result.reply
+        assert runtime.manager.get_task(task.id).state.value == "FAILED"
+        payload = runtime.manager.get_context(task.id).metadata["agent_result"]
+        assert payload["inference_attempts"] == [] and payload["tool_call_count"] == 0
+        assert "Allowed folders" in agent.store.messages(agent.store.session_for(task.id))[-1]["message"]["content"]
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("goal, workspace_folder", [
+    ("Find the config file in desktop app source", "workspace"),
+    ("Find the config file in Downloads", "Downloads"),
+    ("Find a public file in the Downloads page", "workspace"),
+])
+def test_host_folder_gate_preserves_workspace_and_web_lookups(tmp_path, goal, workspace_folder):
+    agent, runtime, _, _ = kit(tmp_path, lambda _: ModelResponse(text="Handled normally"))
+    agent.workspace = str(tmp_path / workspace_folder)
+    task, _ = runtime.manager.create_task("test", goal)
+    try:
+        result = agent.run_task(task.id)
+        assert result.status == "COMPLETED" and result.reply == "Handled normally"
+    finally:
+        runtime.shutdown()
+
+
+def test_rejected_unscoped_file_lookup_explains_filesystem_setup(tmp_path):
+    from ai_ecosystem.agent.orchestrator.conversation import LoopOptions
+    from ai_ecosystem.core.errors import ModelOutputRejectedError
+
+    def model(_request):
+        raise ModelOutputRejectedError("Provider rejected a generated tool call")
+
+    agent, runtime, _, _ = kit(tmp_path, model)
+    agent.options = LoopOptions(tool_mode="auto", max_output_repairs=1)
+    task, _ = runtime.manager.create_task("test", "Find the training file and give me its path")
+    try:
+        result = agent.run_task(task.id)
+        assert result.status == "FAILED"
+        assert "Allowed folders" in result.reply
+        assert "HTTP 400" not in result.reply
+        payload = runtime.manager.get_context(task.id).metadata["agent_result"]
+        assert payload["tool_call_count"] == 0 and len(payload["inference_attempts"]) == 2
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("goal, required_tool, scopes", [
+    ("Search the web about the Nimbus valuation", "web.search", False),
+    ("Find the training2seb file in Downloads", "filesystem.search", True),
+])
+def test_explicit_search_cannot_complete_after_an_unrelated_tool(tmp_path, goal, required_tool, scopes):
+    from ai_ecosystem.agent.orchestrator.conversation import LoopOptions
+    from ai_ecosystem.tools.mcp.config import FILESYSTEM_SEARCH_CAPABILITY
+
+    requests = []
+    executed = []
+
+    def model(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return ModelResponse(tool_calls=[ModelToolCall(id="date", name="system.date", arguments={})])
+        return ModelResponse(text="I found the requested result.")
+
+    agent, runtime, registry, _ = kit(tmp_path, model)
+    agent.options = LoopOptions(max_rounds=4)
+    registry.register(Tool(name="system.date"), lambda _: executed.append("date") or ToolResult(success=True, output="today"))
+    capabilities = [FILESYSTEM_SEARCH_CAPABILITY] if scopes else []
+    registry.register(Tool(name=required_tool, capabilities=capabilities),
+                      lambda _: pytest.fail("The required search was never proposed"))
+    if scopes:
+        agent.file_search_scopes = lambda: [{"id": "downloads", "name": "Downloads"}]
+    task, _ = runtime.manager.create_task("test", goal)
+    try:
+        result = agent.run_task(task.id)
+        assert result.status == "FAILED"
+        assert "not observed" in result.reply
+        assert executed == ["date"]
+        assert len(requests) == 3
+        assert any("no successful" in m.content.lower() for m in requests[-1].messages if m.internal)
+    finally:
+        runtime.shutdown()
+
+
+def test_relevant_connected_mcp_tool_is_offered_on_first_round(tmp_path):
+    requests = []
+
+    def model(request):
+        requests.append(request)
+        return ModelResponse(text="I need the calendar event details to answer.")
+
+    agent, runtime, registry, _ = kit(tmp_path, model)
+    registry.register(
+        Tool(name="mcp.calendar.search_events", description="Find meetings and event agendas",
+             capabilities=["mcp-external"]),
+        lambda _: pytest.fail("Tool exposure must never execute the tool"),
+        argument_guard=lambda _: None,
+    )
+    registry.register(
+        Tool(name="mcp.finance.trade", description="Place a stock trade",
+             capabilities=["mcp-external"]),
+        lambda _: pytest.fail("Unrelated tool must not run"),
+        argument_guard=lambda _: None,
+    )
+    task, _ = runtime.manager.create_task("test", "Find my meeting agenda")
+    try:
+        agent.run_task(task.id)
+        offered = {tool.name for tool in requests[0].tools}
+        assert "mcp.calendar.search_events" in offered
+        assert "mcp.finance.trade" not in offered
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["auto", "native"])
+def test_small_ollama_model_uses_json_in_auto_mode_but_honors_native_override(tmp_path, monkeypatch, mode):
+    import json
+
+    from ai_ecosystem.intelligence.models.ollama import OllamaModelProvider, OllamaSettings
+
+    native = mode == "native"
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        assert "local_datetime" not in json.loads(request.prompt)["runtime_state"]
+        if len(requests) == 1:
+            assert bool(request.tools) is native
+            assert "web.search" not in request.system
+            if native:
+                return ModelResponse(tool_calls=[ModelToolCall(id="date", name="system.date", arguments={})])
+            assert request.response_schema["oneOf"][1]["properties"]["arguments"]["additionalProperties"] is False
+            return ModelResponse(text='{"kind":"tool","tool":"system.date","arguments":{}}')
+        assert not request.tools
+        assert "Use system.date" not in request.system
+        if native:
+            return ModelResponse(text="2026-11-10")
+        assert request.response_schema["properties"]["kind"]["enum"] == ["answer"]
+        return ModelResponse(text='{"kind":"answer","answer":"2026-11-10"}')
+
+    agent, runtime, registry, _ = kit(tmp_path, lambda _: pytest.fail("wrong provider"))
+    provider = OllamaModelProvider(OllamaSettings(model="qwen3.5:0.8b"))
+    monkeypatch.setattr(provider, "complete", respond)
+    agent._router.register(provider, ProviderProfile(provider_id="ollama", local=True))
+    agent.options.provider_id = "ollama"
+    agent.options.tool_mode = mode
+    agent.options.compact_json = True
+    agent.options.max_rounds = 2
+    registry.register(
+        Tool(name="system.date", input_schema={"type": "object", "properties": {}, "additionalProperties": False}),
+        lambda _: ToolResult(success=True, output="2026-11-10"),
+    )
+    task, _ = runtime.manager.create_task("date", "What is the local date?")
+    try:
+        assert agent.run_task(task.id).reply == "2026-11-10"
+        assert len(requests) == 2
+    finally:
+        runtime.shutdown()
 
 
 def test_history_tool_withholds_legacy_configured_credential_before_output(tmp_path):

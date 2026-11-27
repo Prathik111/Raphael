@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from ai_ecosystem.core.errors.exceptions import AiEcosystemError, ResourceNotFoundError
-from ai_ecosystem.interface.api import ApiError, RuntimeAPI
+from ai_ecosystem.interface.api import ApiError, ProviderConnectionError, RuntimeAPI
 
 MAX_BODY_BYTES = 1_000_000
 ALLOWED_ORIGINS = frozenset({"http://tauri.localhost", "tauri://localhost", "http://localhost:1420"})
@@ -159,8 +159,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, self.api.obsidian_settings())
             elif method == "POST" and parts == ["settings", "obsidian"]:
                 self._send(200, self.api.obsidian_settings(self._read_json()))
+            elif method == "GET" and parts == ["settings", "file-search"]:
+                self._send(200, self.api.file_search_settings())
+            elif method == "POST" and parts == ["settings", "file-search"]:
+                self._send(200, self.api.file_search_settings(self._read_json()))
             elif method == "POST" and parts == ["settings", "model", "discover"]:
                 self._send(200, self.api.discover_models(self._read_json()))
+            elif method == "POST" and parts == ["settings", "model", "agent-check"]:
+                self._send(200, self.api.check_model_agent(self._read_json()))
             elif method == "POST" and parts == ["settings", "model"]:
                 self._send(200, self.api.update_model_settings(self._read_json()))
             elif method == "GET" and parts == ["settings", "ollama", "models"]:
@@ -180,14 +186,49 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             status, code = _error_code(exc)
             message = "internal error" if status >= 500 else str(exc)
-            if status >= 500:
+            if isinstance(exc, ProviderConnectionError):
+                message = exc.public_message
+            elif status >= 500:
                 import logging
-                logging.getLogger("ai_ecosystem.server").warning("internal error on %s: %s", self.path, exc)
+                logging.getLogger("ai_ecosystem.server").warning("Runtime API request failed (%s)", type(exc).__name__)
             self._send(status, {"code": code, "message": message})
 
     do_GET = _route
     do_POST = _route
     do_OPTIONS = _route
+
+
+class _RuntimeHTTPServer(ThreadingHTTPServer):
+    """Track in-flight handlers so shutdown can safely close shared state."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._requests = threading.Condition()
+        self._active_requests = 0
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        with self._requests:
+            self._active_requests += 1
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._finish_request()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._finish_request()
+
+    def _finish_request(self) -> None:
+        with self._requests:
+            self._active_requests -= 1
+            self._requests.notify_all()
+
+    def wait_for_requests(self, timeout_s: float) -> bool:
+        with self._requests:
+            return self._requests.wait_for(lambda: self._active_requests == 0, timeout_s)
 
 
 class LocalHttpServer:
@@ -204,7 +245,7 @@ class LocalHttpServer:
             raise ApiError("malformed_request", "remote API exposure requires TLS certificate and private key")
         handler = type("BoundHandler", (_Handler,), {"api": api, "auth_token": auth_token})
         self._tls = bool(certfile and keyfile)
-        self._server = ThreadingHTTPServer((host, port), handler)
+        self._server = _RuntimeHTTPServer((host, port), handler)
         if certfile and keyfile:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -231,6 +272,9 @@ class LocalHttpServer:
         self._server.server_close()
         if self._thread is not None:
             self._thread.join(timeout=5)
+
+    def wait_for_requests(self, timeout_s: float) -> bool:
+        return self._server.wait_for_requests(timeout_s)
 
 
 class ApiClient:

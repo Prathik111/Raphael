@@ -1,3 +1,359 @@
+## Update - 2026-11-13 - Agent reliability and honest results
+
+The production loop now requires an observed successful `web.search` for an
+explicit web-search request and an observed successful filename-search tool for
+an explicit lookup with a configured built-in folder or connected Filesystem MCP.
+An unrelated tool call, a denied search and a model claim do not meet this
+requirement. The model gets one bounded repair opportunity when a suitable tool
+was offered; otherwise the turn fails with a clear limitation. Requests that do
+not explicitly demand web search still leave the research decision to the model.
+
+Connected MCP observation-style tools with strong task relevance can be offered
+on the first round. Registry-owned ranking also backs `agent.tools`; name-based
+write/execute tools remain deferred. Exposure never grants permission or bypasses
+ToolRunner. Automatic tool mode can switch from repeatedly rejected native tool
+output to a fresh JSON action. The production status endpoint now reads the
+actual subagent registry, and a confined workspace analyst joins the researcher
+as a default specialist.
+
+Settings now offers **Test agent** for the chosen model. Its authenticated,
+operator-triggered check runs two synthetic date/lookup cases in a temporary
+runtime and reports a score without changing saved settings. The desktop shows
+the recorded verification level for a completed answer and identifies source
+review as model assessment. The local evaluation suite has
+nine synthetic cases, including explicit web search and model-selected implicit
+research; these are narrow smoke checks, not proof of general task competence.
+
+Validation: the full Python suite passed with 1,041 passes and 11 skips using a
+normal temporary folder. Ruff and mypy passed. The desktop production build
+passed, and all 11 Edge end-to-end tests passed when run serially. A first
+Python run used a hidden temporary folder inside the checkout and produced
+eight environment or expectation failures; those were resolved before the
+passing full run. No live Groq or Ollama agent check was run. General semantic
+verification, browser interaction and broader specialist orchestration remain
+unimplemented.
+
+---
+
+## Update - 2026-11-13 - Model-selected filename search
+
+The reported SEB lookup completed with zero tool calls. The desktop profile
+had a connected Filesystem MCP and an empty built-in folder list. Downloads
+was saved in the built-in list. The model now selects the filename query and
+search tool and interprets its observation. If it answers a file request with
+an available search tool before using that tool, the runtime gives one repair
+opportunity. Repeating an unsupported answer fails the turn explicitly.
+Search still requires exact-action approval and ToolRunner. Requests spanning
+the PC cover only configured folders.
+The 68 focused file-search and conversation tests passed, including approved
+search, denied search, and a model that repeatedly ignores the offered tool.
+The full Python suite passed with 1,031 passes and 11 skips.
+No live Groq request was run for this change.
+
+---
+
+## Update - 2026-11-13 - Built-in filename search
+
+Raphael can search filenames under operator-selected local directories from
+**Settings → File search** without connecting an MCP server. Exact-action
+approval binds the current folder identity, filename fragment and optional
+extension. Results contain paths and separately labeled spelling suggestions.
+The tool searches at most 10,000 entries to a depth of 16 and reports partial
+results when it reaches its bounds. It skips hidden entries, links, reparse
+points, hardlinks and other volumes. It does not open or execute file contents.
+
+All 11 desktop browser tests and 78 focused Python tests passed. The existing
+managed-backend test timed out at its 15-second readiness limit. An isolated
+check reached the authenticated file-search settings route in 28.8 seconds
+and confirmed clean shutdown. The rebuilt Windows executable was staged and
+checked against its linked output. The chat test used a synthetic filename
+and a simulated model with the normal approval and ToolRunner path.
+
+---
+
+## Update - 2026-11-12 - Save and review Filesystem folders
+
+The affected profile had no persisted Filesystem configuration. The model
+settings save could close the dialog while the separate Filesystem form still
+held an unsaved draft. The model save is now labelled **Save model settings**.
+**Save Filesystem folders** persists the disabled configuration and moves
+focus to the existing connection review. The server starts only after
+explicit enablement, and individual tool calls still require approval.
+
+The production frontend build, all 10 desktop browser tests, and 103 focused
+Python tests passed. The official Filesystem package exposed 16 tools over
+Windows stdio and found a synthetic filename in a temporary allowed folder.
+The live desktop profile was verified with the saved entry disabled, pending
+operator review. The new Windows executable was linked and staged at the
+release path, with a hash check against the linked output. The open desktop
+still used the previous executable, so native UI verification requires a restart.
+
+---
+
+## Update - 2026-11-12 - Explain missing file-search access before inference
+
+The reported file lookup had no configured MCP servers and no tool execution.
+For explicit host-folder searches outside the workspace, Raphael now shows
+Filesystem setup instructions when no MCP tools are connected. The turn
+records the missing access as a failure without sending a model request.
+An unscoped file lookup can also show those instructions if tool proposals are
+rejected through the repair budget and no tool has started. Compatible-provider
+responses that name an unoffered function use bounded repair in the same tool
+mode. Rejection messages are redacted.
+
+The 105 focused provider, conversation, and serving tests passed, including the
+approval path with a simulated Filesystem MCP. The full Python suite passed
+with 1,025 passed and 11 skipped. No real Filesystem server was enabled in the
+desktop profile for this verification.
+
+---
+
+## Update - 2026-11-12 - Groq GPT-OSS tool requests
+
+Groq returned HTTP 400 with `tool_use_failed` when GPT-OSS 20B generated a
+function call during a JSON-action turn. Automatic mode now uses native
+functions for GPT-OSS 20B and 120B with parallel calls disabled. Compatible
+providers get valid function names on the wire. Returned names must match a
+function offered for the request and map back to the runtime's canonical tool.
+
+The runtime retries known provider-generated output rejections within the
+existing repair budget and uses fixed, redacted messages. Schema property
+names are treated as metadata for data classification. Actual tool arguments
+and schema examples remain subject to egress checks.
+
+Live Groq checks used synthetic inputs. The full application-shaped turn
+completed after approval of a simulated Filesystem MCP search and reported the
+fixture's observed path.
+
+All 94 focused provider, conversation and inference tests passed. The full
+suite reported 1,015 passes, 11 skips and one failure from a loopback fixture
+that returned an unoffered tool name. The updated fixture passed separately
+using an advertised wire name and checking the canonical result.
+
+---
+
+## Update - 2026-11-12 - Filesystem MCP setup and file lookups
+
+The community Filesystem preset has an **Allowed folders** field for multiple
+absolute paths. Saving leaves the server disabled. Enabling requires explicit
+review, and every call still requires exact-action approval. On Windows the
+launcher invokes npm's npx JavaScript entry point with Node, preserving folder
+paths as separate arguments.
+
+Connected search and allowed-directory tools are visible on the first round
+of explicit root file lookups. Other tools stay available through the normal
+tool catalog. The server searches within the configured folders, including
+subfolders when requested by the search pattern.
+
+The full Python suite passed 1,005 tests with 11 skips, and all 10 desktop
+browser tests passed. An isolated run of the rebuilt `Raphael.exe` verified
+the folder requirement, disabled save, and native shutdown. The installed
+Windows npm entry point was checked without downloading a package. The
+lookup and approval regression used a simulated Filesystem server. The
+community package itself was not launched.
+
+---
+
+## Update - 2026-11-12 - Explain the Groq chat consent requirement
+
+When Groq or another hosted compatible provider has a selected model and
+chat-context permission is off, the chat view shows the required setting.
+The task API refuses new chat turns before creating a task. Discovery still
+uses the separate connection permission, and the selected model remains saved.
+Settings places the explicit chat-context switch below Model ID.
+
+Focused tests cover refusal before task creation, provider settings restored
+with chat permission off, and successful chat after permission is granted.
+The full Python suite passed 1,002 tests with 11 skips. All 73 focused backend
+tests and 9 desktop browser tests passed. The desktop tests use a simulated
+Groq provider.
+The rebuilt `Raphael.exe` restored a saved Groq model in an isolated Windows
+profile and returned HTTP 403 for a chat request with permission off. The test
+confirmed that no task was created and the app closed normally. Live Groq
+inference was not tested.
+
+---
+
+## Update - 2026-11-12 - Groq discovery and desktop shutdown
+
+The Groq model list explains when connection permission is missing. The switch
+and Refresh control are next to the dropdown. Automatic discovery loads the
+list after consent. Refresh also works with automatic discovery off.
+
+The desktop release and installer use `Raphael.exe`. Closing the window
+starts shutdown of its managed backend in the background. The backend requests
+cancellation, drains accepted work and closes its database when cleanup
+finishes. An externally started backend retains its own lifecycle.
+
+The 9 browser tests, 69 focused Python tests and 4 launcher tests passed.
+Groq discovery was tested with a simulated catalog. The full Python run had
+1,001 passes, 11 skips and an MCP stdio timeout. The timed-out test passed
+on a separate run.
+
+The final Windows build leaves only `Raphael.exe` in the release directory.
+A native close test with temporary app data exited in 1.69 seconds. The
+backend released its port and closed the database cleanly. Installer creation
+and live Groq authentication were not run.
+
+---
+
+## Update - 2026-11-12 - Keep provider edits when reopening Settings
+
+Closing Settings keeps the provider, model and connection choices available for
+editing in the current app session. **Discard changes** restores the saved
+configuration. **Save settings** applies the new provider to chat and persists
+the selection. Discovery errors in Settings now follow the provider being
+edited. The chat view reports errors for the active provider.
+
+All nine desktop browser tests passed. The new regression reproduced the
+reset before the fix and now verifies that Groq and its model survive closing
+and reopening Settings while the active Ollama endpoint is offline.
+All 60 focused backend and desktop API tests passed. The Windows release
+build produced `ai-ecosystem-desktop.exe`. Native launch was not tested
+because the running copy still owned the backend port.
+
+---
+
+## Update - 2026-11-12 - Restore the saved provider at startup
+
+The runtime database now stores the last provider saved in Model Settings,
+including its model IDs, generation options and connection consent. On startup
+the backend restores that configuration before the desktop enables chat. The
+desktop imports older saved browser settings once when the backend has no saved
+selection.
+
+Settings shows whether the backend can read a Groq key. The key stays in Windows
+Credential Manager and the input opens blank. If the saved Groq configuration
+cannot load its key, the provider and model remain selected and the app prompts
+for the key before allowing chat.
+
+The full Python suite passed 1,000 tests with 11 skips. The 60 focused backend
+tests and lint checks passed after the final API compatibility change, and all
+eight browser tests passed. The restart tests use fixture credentials and cover
+an unavailable key and empty or stale browser storage.
+
+The new Windows build was published as `Raphael.exe`. The running copy held
+the original executable and backend port, so a native relaunch was not tested.
+A presence-only check confirmed the current Windows account still has its
+Groq entry. Live Groq authentication was not tested.
+
+---
+
+## Update - 2026-11-11 - Automatic Groq model selection list
+
+Model Settings displays automatically discovered Groq IDs in a dedicated dropdown.
+Raphael loads the list when Settings opens or the Groq key changes, provided
+automatic discovery and connection consent are enabled. The dropdown writes the
+selected ID to Model ID. A manually entered ID survives refresh and restart.
+
+All seven desktop browser tests and 35 focused backend tests passed. The Groq
+tests use simulated catalog responses and check the automatic retry after saving
+a key, selecting a listed ID, and preserving a manual ID across refresh and reload.
+The rebuilt Windows executable also loaded and selected a model from a simulated
+catalog in an isolated profile. The two release executable filenames have matching
+hashes. Live Groq verification was unavailable in the current Ollama profile.
+
+---
+
+## Update - 2026-11-11 - Groq key entry in Windows Settings
+
+The Groq provider has a masked key field in Model Settings. Saving uses a
+write-only native command and Windows Credential Manager. The field clears
+after saving, and model settings continue to carry only the credential reference.
+The background frame is isolated from the Settings page. The Python backend
+reads the saved key before the environment fallback, and provider roles share
+one credential snapshot. Save model settings to apply a replacement to chat.
+
+The focused backend suite passed 46 tests. A Windows native round-trip and a
+separate Python read check passed using temporary Credential Manager entries.
+The final focused browser test passed, including field clearing, storage and
+request checks, and background frame isolation. A broader browser run timed out
+while compiling, and the full Python rerun was stopped after early failures
+to finish release verification. No live Groq account was used.
+The Windows x64 release was verified as `Raphael.exe` alongside the executable
+held open by the running app.
+
+---
+
+## Update - 2026-11-11 - Groq model provider
+
+Model Settings now exposes Groq with a fixed HTTPS destination and backend-only
+`GROQ_API_KEY` reference. The provider uses the compatible transport for model
+discovery, chat, streaming, and specialist model roles. Hosted chat requires
+destination and personal-context consent. Auto tool mode uses validated JSON
+actions. Settings keeps model IDs and the credential reference. Model settings
+and discovered IDs reject credential values.
+
+The focused backend suite passed 35 tests, including Groq model listing and
+chat through a simulated transport. All seven browser tests passed. The rebuilt
+Windows executable started its Python backend and saved Groq settings using a
+synthetic key inherited from the environment. Groq's hosted service was not
+contacted during verification.
+The full Python rerun had 997 passes and 11 skips. One existing container
+cleanup test expired before container creation under its 30 ms deadline.
+The container tests and desktop credential scan passed in a separate run.
+
+---
+
+## Update - 2026-11-11 - Windows desktop backend startup
+
+The previous Windows executable waited ten seconds for its first Python
+candidate. In a clean profile, Python answered authenticated health after
+12.2 seconds without a recorded managed process. The desktop now gives its
+first candidate 45 seconds, checks authenticated health before recording it,
+and stops a failed candidate before trying a fallback. It explicitly launches
+the backend on the desktop's loopback port. The backend log records per-candidate
+launch, readiness, timeout, and exit details.
+
+All four launcher unit tests passed. The rebuilt Windows release started its
+first Python candidate and passed authenticated health after 19.6 seconds with
+a forced 12-second Python startup delay in a temporary profile. Settings also
+responded, and an unauthenticated health request received HTTP 401. The smoke
+test used explicit process cleanup after verifying startup.
+
+---
+
+## Update - 2026-11-10 - Full-project validation fixes
+
+File verification now compares two bounded reads from the same checked handle.
+The regression holds descriptor metadata constant while rewriting the file,
+so it no longer depends on filesystem timestamp timing. Windows-only handle
+and volume APIs now use platform guards recognized by the Linux type checker.
+
+Settings displays a safe Ollama-specific message for unreachable endpoints and
+invalid model lists. Unexpected HTTP server failures retain a generic response
+and omit raw exception text and request URLs from error logs. Windows release
+staging resolves the MSI and NSIS names from the Tauri product and version and
+uses the repository-root `dist/` paths in the Inno Setup script.
+
+Automatic mode uses JSON actions with the evaluated `qwen3.5:0.8b` model.
+The prompt describes exposed tools only. When Auto selects JSON over native
+tool calls, single-tool actions retain the full argument schema. Answer-only
+schemas omit tool fields. Model-facing JSON history keeps observed data and
+proposed arguments without internal call
+IDs. When the local clock tool is available, the model uses its observation
+instead of receiving an ambient timestamp in the action prompt. Explicit Native
+mode remains available. Tool execution and evidence checks
+retain their existing authorization and validation boundaries.
+
+The Windows race probe missed **0 of 100** same-size rewrites after the fix,
+versus 16 before it. An authenticated live probe discovered five local Ollama
+models and returned the actionable message for a closed endpoint. The release
+script built and staged the MSI, NSIS installer, and executable. Inno compilation
+and clean-machine installation were not run. All six browser tests passed.
+The final Windows backend run passed **999 tests** with four symlink-privilege
+skips and included the live Docker and terminal MCP checks. The Linux container
+run passed **993 tests** with ten skips for Windows-specific and opt-in Docker
+cases. Ruff and whole-source mypy passed.
+
+Live `qwen3.5:0.8b` passed **4 of 7** synthetic scenarios in Auto mode, up from
+2 of 7 in the validation run. It passed clock use, initial and follow-up recall,
+and reading a lookup result. Recovery, artifact creation, and research still
+failed the evaluation. These runs are model-dependent and do not establish
+reliable autonomous operation or public-web research quality.
+
+---
+
 ## Update - 2026-11-10 - Automatic long-term facts
 
 Settings → Memory now offers **Automatically save long-term facts**. The

@@ -7,7 +7,8 @@ import pytest
 from ai_ecosystem.core.persistence.sqlite import Database
 from ai_ecosystem.core.models.enums import PermissionDecision
 from ai_ecosystem.security import AuthorizationManager, Policy, PolicyEngine, ApprovalStore
-from ai_ecosystem.tools.mcp.config import ServerConfig, discover_configs
+from ai_ecosystem.tools.mcp.client import stdio_launch
+from ai_ecosystem.tools.mcp.config import FILESYSTEM_PACKAGE, ServerConfig, discover_configs
 from ai_ecosystem.tools.mcp.manager import MCPManager, checked_schema
 from ai_ecosystem.tools.registry.registry import ToolRegistry
 from ai_ecosystem.tools.registry.runner import ToolRunner, DenyAllAuthorizer, GrantAllAuthorizer
@@ -110,6 +111,36 @@ def test_disabled_configuration_never_launches(kit):
     assert registry.list_tools() == []
     with pytest.raises(ValueError):
         manager.save({"id": "bad", "command": "example-server", "enabled": True})
+
+
+def test_filesystem_preset_requires_explicit_folders_before_save_or_enable(kit):
+    manager, registry, _ = kit
+    raw = {"id": "files", "command": "npx", "args": ["-y", FILESYSTEM_PACKAGE]}
+    with pytest.raises(ValueError, match="absolute allowed folder"):
+        manager.save(raw)
+    with pytest.raises(ValueError, match="absolute allowed folder"):
+        manager.save({**raw, "args": [*raw["args"], "relative"]})
+    manager.configs["files"] = ServerConfig.model_validate({**raw, "enabled": True})
+    manager.restore()
+    assert manager.connections == {} and registry.list_tools() == []
+    assert "absolute allowed folder" in manager.list()["servers"][0]["error"]
+
+
+def test_windows_npx_launch_uses_literal_arguments(tmp_path, monkeypatch):
+    from ai_ecosystem.tools.mcp import client
+
+    shim = tmp_path / "npx.CMD"
+    node = tmp_path / "node.exe"
+    cli = tmp_path / "node_modules" / "npm" / "bin" / "npx-cli.js"
+    cli.parent.mkdir(parents=True)
+    for file in (shim, node, cli):
+        file.touch()
+    monkeypatch.setattr(client.sys, "platform", "win32")
+    monkeypatch.setattr(client.shutil, "which", lambda _: str(shim))
+    args = ["-y", FILESYSTEM_PACKAGE, str(tmp_path / "Folder & files")]
+    assert stdio_launch(ServerConfig(id="files", command="npx", args=args)) == (
+        str(node), [str(cli), *args],
+    )
 
 
 def test_tools_use_registry_validation_and_policy(kit):

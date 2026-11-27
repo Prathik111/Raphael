@@ -1,6 +1,6 @@
 # Model providers, discovery and runtime controls
 
-Settings supports native local Ollama and OpenAI-compatible Chat Completions APIs.
+Settings supports native local Ollama, Groq, and OpenAI-compatible Chat Completions APIs.
 The compatible API base includes its version path, for example
 `http://127.0.0.1:1234/v1` or `https://api.openai.com/v1`.
 Discovery uses `GET {base}/models`; generation uses `POST {base}/chat/completions`.
@@ -8,14 +8,66 @@ This implements Chat Completions compatibility, not the OpenAI Responses API.
 
 ## Credentials and consent
 
+In the Windows app, select **Groq** in Model Settings, enter your Groq API key,
+and select **Save key**. The native desktop bridge saves it to Windows Credential
+Manager and clears the field. Enable **Allow connections to Groq** to populate
+the **Discovered Groq models** dropdown automatically. Saving a new key reloads
+the list when automatic discovery is enabled. The connection switch is beside
+the dropdown and the empty list explains how to load models. After allowing
+connections, **Refresh** beside the list can load models with automatic discovery
+off, and **Test connection** can check the connection. Select or enter a chat model,
+enable **Allow chat context to be sent to Groq** below Model ID, and select
+**Save settings** to use Groq for chat.
+The backend uses the stored credential first and can also read `GROQ_API_KEY`
+from its environment when there is no stored key. Use that environment variable
+for non-Windows or remote backends. The Groq preset fixes the destination to
+`https://api.groq.com/openai/v1`.
+Settings shows **Groq API key configured** when the backend can read a usable
+credential format. The field stays blank on reopen, and **Test connection**
+checks whether Groq accepts the credential.
+Automatic tool mode uses native function calls for Groq's GPT-OSS 20B and 120B,
+with parallel calls off. Other Groq models use JSON actions in Automatic mode.
+OpenAI-compatible native requests use provider-safe function names. Raphael
+maps accepted names back to the tools offered for the turn and applies normal
+runtime validation and authorization. If the provider returns a function that
+was not offered, Raphael uses its bounded output repair in the same tool mode.
+The Groq catalog can include models that serve other endpoints, so saving
+requires an explicit chat model ID. [Groq API documentation](https://console.groq.com/docs/openai)
+
 The compatible settings field `api_key_env` names a backend environment variable
 (default `OPENAI_API_KEY`). Set the variable in the backend process environment
 before launching/restarting it. Leave the reference empty for a keyless local
-server. Never paste a key into chat or model settings. The frontend stores the
-reference, not the credential value; settings responses do not return the value.
+server. Enter Groq keys only in the dedicated masked Windows field. The HTTP
+settings API and renderer storage contain credential references. The native
+bridge has no command that returns the saved Groq key.
+
+## Startup and saved settings
+
+**Save settings** writes the selected provider, model IDs, options and consent
+to the backend's runtime database. The Windows executable uses the same
+per-user database across restarts and rebuilds. The runtime loads that selection
+before accepting chat. Older desktop profiles can import their saved selection
+once when the database has no model settings.
+
+Provider and model edits are still available when you reopen Settings during
+the same app session. **Discard changes** restores the saved provider and model options.
+Use **Save settings** to switch chat to the provider in the form. A Groq key
+entered into the masked field needs to be saved before closing Settings.
+
+If the saved Groq key is unavailable at startup, Raphael keeps the provider and
+model visible and prompts for a key. Save the key and then save model settings
+to resume chat. The key remains in Windows Credential Manager for the same
+Windows user. The authenticated settings response exposes its availability as a
+boolean and never includes its value.
+
+## Provider transport
 
 HTTP is allowed only on loopback. Remote origins require HTTPS and explicit
 `allow_remote`; conversation generation additionally requires `allow_personal`.
+The connection permission allows model discovery. If chat-context consent is
+off for the selected hosted model, the composer shows the required setting
+and the task API rejects new chat requests before creating a turn. The
+provider selection and discovery remain available while chat is paused.
 Unstructured conversation, file and recalled-memory context is conservatively
 treated as PERSONAL. Explicitly classified SENSITIVE/SECRET requests are not
 admitted remotely; this is not universal detection of sensitive free text. Configured
@@ -33,12 +85,26 @@ Automatic discovery runs at startup and after provider/endpoint changes when
 enabled. Refresh performs manual discovery. Both use authenticated
 `POST /settings/model/discover` with provider settings; they do not start servers,
 download models or perform inference. Test connection currently checks this same
-discovery contract, not task competence or generation speed.
+discovery contract, not task competence or generation speed. An unreachable
+Ollama endpoint or malformed model list returns a plain, actionable message.
+Settings shows discovery errors for the provider being edited. Chat shows
+connection errors for the active provider. Unexpected probe exceptions still
+return a generic error.
 
 The model field also accepts a manually entered ID. Refresh preserves it even if
 the server does not list it. Compatible settings can be saved when `/models` is
 unsupported; the first generation request then establishes whether that ID works.
 Discovery cannot establish tool capability or context limits from IDs alone.
+
+**Test agent** sends two harmless, synthetic requests to the selected model and
+checks whether it uses a date tool and a lookup tool, then answers from their
+observations. The authenticated `POST /settings/model/agent-check` route does not
+change the saved provider or use personal files, web content or conversation data.
+It is triggered only by the operator's button; hosted providers may charge for
+the requests. Passing 2/2 is a narrow tool-use smoke result, not a guarantee of
+research quality or task success. Only one readiness check runs at a time.
+The desktop displays the score alongside the model ID. Listing/discovery remains
+a separate connection check.
 
 Subagent, evidence-review and fallback model IDs are independently configurable
 within the selected endpoint. Fallback switches after provider failure or exhausted
@@ -49,9 +115,15 @@ provider/options snapshot. This is bounded recovery, not a learned model ranking
 
 Compatible APIs can select JSON-object, JSON-schema or prompt-only output guidance.
 Server support varies; runtime validation always remains mandatory. Generation
-currently uses `max_tokens`, temperature and Top P; APIs requiring different
+uses `max_completion_tokens` for Groq and `max_tokens` for other compatible APIs,
+along with temperature and Top P. APIs requiring different
 reasoning-specific parameters need an adapter. Ollama-only Top K/repeat/thinking
 options are not forwarded as arbitrary vendor extensions.
+
+For known HTTP 400 output rejections, the runtime uses its bounded output
+repair budget. The UI reports a fixed explanation. Provider error bodies and
+failed generations stay out of the chat and logs. Authentication and access
+errors use their own fixed messages.
 
 ## Live output and observability
 

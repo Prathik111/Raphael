@@ -31,3 +31,8 @@ desktop/dist/
 desktop/test-results/
 desktop/playwright-report/
 desktop/src-tauri/target/
+
+# Local runtime credentials and SQLite sidecar files
+/api_credential
+*.db-shm
+*.db-wal

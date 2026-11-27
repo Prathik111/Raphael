@@ -211,12 +211,14 @@ def test_settings_routes_require_auth_and_apply_provider(tmp_path, monkeypatch):
         )
         with urllib.request.urlopen(request) as response:
             assert json.load(response) == settings
-        assert stack.api.get_model_settings() == settings
+        status = stack.api.get_model_settings()
+        assert status["settings_persisted"] is True
+        assert {key: status[key] for key in settings} == settings
         assert stack.providers[0].settings.temperature == 0.2
         assert stack.api.check_ollama()["models"] == ["test-model"]
         with pytest.raises(Exception, match="loopback"):
             stack.api.update_model_settings({**settings, "endpoint": "http://192.168.1.1:11434"})
-        assert stack.api.get_model_settings() == settings
+        assert stack.api.get_model_settings() == status
     finally:
         server.stop()
         stack.runtime.shutdown()

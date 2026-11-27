@@ -3,7 +3,7 @@
 ; removed by uninstall unless the operator ticks the explicit option.
 ;
 ; INPUT CONTRACT (staged by packaging\windows\build.ps1, verified there):
-;   dist\bundle\ai-ecosystem-desktop.exe   (portable executable)
+;   dist\bundle\Raphael.exe                (portable executable)
 ;   dist\bundle\*.msi / *-setup.exe        (Tauri bundles, offered as-is)
 ;   dist\seed.db                            (migrated seed database)
 ; REQUIREMENT (checked at install): Python 3.10+ must exist, because the
@@ -19,23 +19,26 @@ AppVersion={#AppVersion}
 DefaultDirName={autopf}\AI Ecosystem
 DefaultGroupName=AI Ecosystem
 UninstallDisplayName=AI Ecosystem
-OutputDir=..\dist
+OutputDir=..\..\dist
 OutputBaseFilename=ai-ecosystem-setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest
 
 [Files]
-Source: "..\dist\bundle\ai-ecosystem-desktop.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
-Source: "..\dist\bundle\*setup.exe"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "..\dist\bundle\*.msi"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "..\dist\seed.db"; DestDir: "{app}\share"; Flags: onlyifdoesntexist
+Source: "..\..\dist\bundle\Raphael.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "..\..\dist\bundle\*setup.exe"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\..\dist\bundle\*.msi"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\..\dist\seed.db"; DestDir: "{app}\share"; Flags: onlyifdoesntexist
 
 [Dirs]
 Name: "{userappdata}\AI Ecosystem\data"
 
 [Icons]
-Name: "{group}\AI Ecosystem"; Filename: "{app}\bin\ai-ecosystem-desktop.exe"
+Name: "{group}\AI Ecosystem"; Filename: "{app}\bin\Raphael.exe"
+
+[InstallDelete]
+Type: files; Name: "{app}\bin\ai-ecosystem-desktop.exe"
 
 [UninstallDelete]
 ; User data is preserved by default. Only with the explicit task below:

@@ -7,6 +7,7 @@ import contextlib
 import os
 import logging
 import shutil
+import sys
 import threading
 from contextlib import AsyncExitStack
 from datetime import timedelta
@@ -15,6 +16,25 @@ from typing import Any
 
 from .config import ServerConfig
 from .http_transport import MCPHTTPTransport
+
+
+def stdio_launch(config: ServerConfig) -> tuple[str, list[str]]:
+    command = Path(shutil.which(config.command) or config.command)
+    if not command.is_file():
+        raise ValueError("MCP executable was not found. Install it or enter its full path.")
+    if sys.platform != "win32" or command.name.casefold() != "npx.cmd":
+        return str(command), config.args
+
+    # Node installations on Windows expose npx as a batch shim. Invoke its
+    # JavaScript entry point directly so folder paths remain literal arguments.
+    node = command.with_name("node.exe")
+    if not node.is_file():
+        node = Path(shutil.which("node.exe") or "node.exe")
+    for directory in (command.parent, node.parent):
+        cli = directory / "node_modules" / "npm" / "bin" / "npx-cli.js"
+        if node.is_file() and cli.is_file():
+            return str(node), [str(cli), *config.args]
+    raise ValueError("Could not find npm's Windows launcher. Install Node.js with npm or use a direct executable.")
 
 
 class MCPConnection:
@@ -73,10 +93,11 @@ class MCPConnection:
             raise RuntimeError("MCP connection was revoked")
         async with AsyncExitStack() as stack:
             if config.transport == "stdio":
-                command = shutil.which(config.command) or config.command
-                if not Path(command).is_file():
-                    self.error = "MCP executable was not found. Install it or enter its full path."
-                    raise RuntimeError("MCP executable is not installed")
+                try:
+                    command, arguments = stdio_launch(config)
+                except ValueError as exc:
+                    self.error = str(exc)
+                    raise
                 base = {
                     name: os.environ[name]
                     for name in (
@@ -106,7 +127,7 @@ class MCPConnection:
                 transport = stdio_client(
                     StdioServerParameters(
                         command=command,
-                        args=config.args,
+                        args=arguments,
                         env=base,
                         cwd=str(self.workspace),
                     ),

@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 from pathlib import Path
 
 
 def _opened_path(fd: int) -> Path:
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
         import msvcrt
@@ -57,6 +58,11 @@ def read_snapshot(root: str, relative: str, limit: int = 1000000, path_guard=Non
             raise ValueError("File is not a bounded regular file")
         with os.fdopen(fd, "rb", closefd=False) as stream:
             data = stream.read(limit + 1)
+        # Compare bytes from the same open file. Metadata alone can miss a
+        # same-size rewrite when the timestamp is restored or has coarse precision.
+        os.lseek(fd, 0, os.SEEK_SET)
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            confirmation = stream.read(limit + 1)
         after = os.fstat(fd)
         current = os.stat(target, follow_symlinks=False)
         check_root()
@@ -65,7 +71,7 @@ def read_snapshot(root: str, relative: str, limit: int = 1000000, path_guard=Non
             # Compare ctime only across the same descriptor API, and use stable
             # object identity + size/mtime when checking the pathname afterwards.
             return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
-        if (len(data) > limit or identity(before) != identity(after)
+        if (len(data) > limit or confirmation != data or identity(before) != identity(after)
                 or before.st_ctime_ns != after.st_ctime_ns or identity(after) != identity(current)
                 or (single_link and after.st_nlink != 1)):
             raise ValueError("File changed or exceeded the snapshot limit during verification")

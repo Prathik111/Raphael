@@ -26,7 +26,7 @@ READ_TOOLS = frozenset(
     }
 )
 LOCAL_PREFIXES = ("filesystem.", "terminal.", "git.", "obsidian.")
-LOCAL_READS = frozenset({"filesystem.read", "filesystem.list", "filesystem.exists", "agent.verify", "git.status", "git.diff", "agent.recall", "obsidian.read", "obsidian.search", "obsidian.status"})
+LOCAL_READS = frozenset({"filesystem.read", "filesystem.list", "filesystem.exists", "filesystem.search", "agent.verify", "git.status", "git.diff", "agent.recall", "obsidian.read", "obsidian.search", "obsidian.status"})
 
 
 class TurnProgress:

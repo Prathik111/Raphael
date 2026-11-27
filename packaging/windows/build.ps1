@@ -7,6 +7,8 @@
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$Tauri = Join-Path $Root "desktop\src-tauri"
+$TauriConfig = Get-Content -Raw -LiteralPath (Join-Path $Tauri "tauri.conf.json") | ConvertFrom-Json
 
 function Require-Command($Name) {
     if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
@@ -43,8 +45,10 @@ New-Item -ItemType Directory -Path $BundleOut -Force | Out-Null
 # 1. Reproducible UI build (lockfile, not floating installs).
 Push-Location (Join-Path $Root "desktop")
 try {
-    npm ci
-    npm run build
+    npm.cmd ci
+    if ($LASTEXITCODE -ne 0) { throw "Installing the desktop dependencies failed" }
+    npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw "Building the desktop frontend failed" }
 } finally {
     Pop-Location
 }
@@ -52,6 +56,7 @@ Require-File (Join-Path $Root "desktop\dist\index.html") "vite build produced no
 
 # 2. Backend package present, importable, CLI working.
 python -m pip install -e (Join-Path $Root ".")
+if ($LASTEXITCODE -ne 0) { throw "Backend install failed" }
 cmd /c "python -c ""import ai_ecosystem.interface.serve, ai_ecosystem.core.persistence.sqlite; print('backend import ok')"""
 if ($LASTEXITCODE -ne 0) { throw "Backend import check failed" }
 cmd /c "ai-ecosystem-serve --help"
@@ -66,23 +71,29 @@ if ($LASTEXITCODE -ne 0) { throw "Seed database migration failed" }
 # 4. Tauri shell + installers.
 Push-Location (Join-Path $Root "desktop")
 try {
-    cmd /c "npm run tauri build"
+    npm.cmd run tauri build -- --bundles msi,nsis --ci
+    if ($LASTEXITCODE -ne 0) { throw "Tauri bundling failed" }
 } finally {
     Pop-Location
 }
 
 # 5. Stage the canonical installer input tree (installer.iss reads this).
-$TauriBundle = Join-Path $Root "desktop\src-tauri\target\release\bundle"
-Require-File (Join-Path $TauriBundle "msi\AI Ecosystem_0.1.0_x64_en-US.msi") "Tauri MSI bundle missing"
-Require-File (Join-Path $TauriBundle "nsis\AI Ecosystem_0.1.0_x64-setup.exe") "Tauri NSIS bundle missing"
-Copy-Item (Join-Path $TauriBundle "msi\*") $BundleOut -Force
-Copy-Item (Join-Path $TauriBundle "nsis\*") $BundleOut -Force
-$Exe = Join-Path $Root "desktop\src-tauri\target\release\ai-ecosystem-desktop.exe"
+$TauriBundle = Join-Path $Tauri "target\release\bundle"
+$BundleStem = "$($TauriConfig.productName)_$($TauriConfig.version)_x64"
+$Msi = Join-Path $TauriBundle "msi\${BundleStem}_en-US.msi"
+$Nsis = Join-Path $TauriBundle "nsis\${BundleStem}-setup.exe"
+Require-File $Msi "Tauri MSI bundle missing"
+Require-File $Nsis "Tauri NSIS bundle missing"
+$Exe = Join-Path $Tauri "target\release\Raphael.exe"
 Require-File $Exe "release executable missing"
-Copy-Item $Exe $BundleOut -Force
+foreach ($Directory in @((Split-Path -Parent $Exe), $BundleOut)) {
+    $LegacyExe = Join-Path $Directory "ai-ecosystem-desktop.exe"
+    if (Test-Path -LiteralPath $LegacyExe -PathType Leaf) { Remove-Item -LiteralPath $LegacyExe }
+}
+Copy-Item -LiteralPath $Msi,$Nsis,$Exe -Destination $BundleOut -Force
 
 $Commit = cmd /c "git -C ""$Root"" rev-parse --short HEAD 2>NUL"
-$BuildInfo = "version=0.1.0`ncommit=$Commit`npython=$(cmd /c 'python --version 2>&1')`nbuilt=$(Get-Date -Format o)"
+$BuildInfo = "version=$($TauriConfig.version)`ncommit=$Commit`npython=$(cmd /c 'python --version 2>&1')`nbuilt=$(Get-Date -Format o)"
 Set-Content -LiteralPath (Join-Path $Out "BUILD-INFO.txt") -Value $BuildInfo
 
 Write-Host "Staged installer input in $Out"
